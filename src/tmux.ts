@@ -260,7 +260,8 @@ export function detectAskForm(screen: string): AskForm | null {
   const optRe = /^\s*(❯)?\s*(\d{1,2})\.\s+(?:\[([ ✔])\]\s+)?(.*)$/;
   const first = body.findIndex((l) => optRe.test(l));
   if (first < 1) return null;
-  const head = body.slice(0, first).map((l) => l.trim()).filter(Boolean);
+  // Newer Claude Code draws the question with a "│ " gutter on the left.
+  const head = body.slice(0, first).map((l) => l.trim().replace(/^│\s?/, "").trim()).filter(Boolean);
   const isReview = normQ(head[0] ?? "") === "Review your answers";
   if (noHint && !isReview) return null;
   if (isReview) {

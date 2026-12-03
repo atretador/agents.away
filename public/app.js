@@ -23,6 +23,7 @@ const I = {
   alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
   down: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
+  chev: '<path d="M6 9l6 6 6-6"/>',
   eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
   wrap: '<path d="M3 6h18M3 12h15a3 3 0 1 1 0 6h-4M3 18h7"/><path d="M16 16l-2 2 2 2"/>',
   clip: '<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
@@ -529,6 +530,8 @@ function renderSession(id) {
     </div>
     <div id="body" style="flex:1;display:flex;flex-direction:column"></div>
     <div class="dock"><div class="dock-inner" id="dock"></div></div>`;
+  const top = $(".top"); // the dock is capped to the space under it (app.css: --top-h)
+  new ResizeObserver(() => document.documentElement.style.setProperty("--top-h", top.offsetHeight + "px")).observe(top);
   $("#back").onclick = () => (history.length > 1 ? history.back() : (nav("#/")));
   app.querySelectorAll(".seg button").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
   $("#morebtn").onclick = () => openSessionMenu(id);
@@ -686,7 +689,7 @@ function renderTyping(s) {
 // ───────── AskUserQuestion card (Claude Code) ─────────
 // s.ask = {questions: [{question, header, multiSelect, options: [{label, description}]}], current, partial, tabs}.
 // partial: only the question on screen is known (no PreToolUse hook data), so it's answered on its own.
-const askSel = new Map(); // session + questions -> {pick: [[n…]], other: [text], on: [bool]}
+const askSel = new Map(); // session + questions -> {pick: [[n…]], other: [text], on: [bool], min: bool}
 const askLine = (a) => tr("Claude is asking: {question}", { question: (a.questions[a.current] ?? a.questions[0]).question });
 function askState(s) {
   const k = s.id + "|" + s.ask.questions.map((q) => q.question).join("|");
@@ -707,14 +710,29 @@ function askCard(s) {
     </div>`;
   }).join("");
   const rest = a.partial && a.tabs.length > 1 ? `<div class="ask-note">${tr("One of {n} questions — the next one shows here after you answer.", { n: a.tabs.length })}</div>` : "";
-  return `<div class="prompt-card ask-card">
-    <div class="q">${icon("chat")}<span>${many ? tr("Claude has {n} questions", { n: a.questions.length }) : tr("Claude is asking")}</span></div>
+  const title = many ? tr("Claude has {n} questions", { n: a.questions.length }) : tr("Claude is asking");
+  return `<div class="prompt-card ask-card ${st.min ? "min" : ""}">
+    <button class="q ask-top" id="askmin" aria-expanded="${!st.min}">${icon("chat")}<span>${st.min ? esc((a.questions[a.current] ?? a.questions[0]).question) : title}</span>${icon("chev")}</button>
     <div class="ask-qs">${qs}</div>${rest}
-    ${s.canReply ? `<button class="btn primary block ask-go" id="askgo">${icon("send")} ${many ? tr("Send answers") : tr("Send answer")}</button>` : ""}
+    ${s.canReply ? `<div class="ask-acts"><button class="btn ask-no" id="askno">${icon("x")} ${tr("Cancel")}</button><button class="btn primary ask-go" id="askgo">${icon("send")} ${many ? tr("Send answers") : tr("Send answer")}</button></div>` : ""}
   </div>`;
 }
 function wireAsk(dock, s) {
-  const st = askState(s), go = dock.querySelector("#askgo");
+  const st = askState(s), go = dock.querySelector("#askgo"), card = dock.querySelector(".ask-card");
+  dock.querySelector("#askmin").onclick = () => {
+    st.min = !st.min; card.classList.toggle("min", st.min); vibrate(6);
+    $("#askmin").setAttribute("aria-expanded", String(!st.min));
+    $("#askmin span").textContent = st.min ? (s.ask.questions[s.ask.current] ?? s.ask.questions[0]).question
+      : s.ask.questions.length > 1 && !s.ask.partial ? tr("Claude has {n} questions", { n: s.ask.questions.length }) : tr("Claude is asking");
+    updateNewest();
+  };
+  const no = dock.querySelector("#askno");
+  if (no) no.onclick = async () => {
+    if (!(await ask(tr("Cancel the question?"), tr("Claude gets told you declined to answer."), tr("Cancel question"), true))) return;
+    no.disabled = true; vibrate();
+    try { await api(`/api/session/${s.id}/ask`, { cancel: true }); askSel.delete(st.k); toast(tr("Cancelled")); }
+    catch (e) { toast(e.message, true); no.disabled = false; }
+  };
   const sync = () => { if (go && !go.dataset.busy) go.disabled = !s.ask.questions.every((q, i) => askDone(q, st, i)); };
   dock.querySelectorAll(".ask-q").forEach((box) => {
     const i = +box.dataset.q;
@@ -731,6 +749,7 @@ function wireAsk(dock, s) {
       if (t.value.trim() && !ot.checked) { ot.checked = true; read(); } else sync();
     };
     t.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); t.blur(); } };
+    t.onfocus = () => setTimeout(() => t.scrollIntoView({ block: "nearest" }), 350); // after the keyboard has opened
   });
   sync();
   if (!go) return;
@@ -749,6 +768,10 @@ function renderDock(s) {
   const ocTerm = s.kind === "opencode" && S.mode === "term"; // OpenCode Terminal tab: the composer types into its terminal
   const key = JSON.stringify([s.id, s.canReply, s.prompt, s.ask, s.attention?.message, S.keysOpen, ocTerm, s.canBackground]);
   if (key === lastDockKey && dock.childElementCount) return;
+  // Typing an "Other" answer: don't redraw (the keyboard would close) unless the question itself changed.
+  const typing = document.activeElement?.classList.contains("ask-other") && dock.contains(document.activeElement);
+  if (typing && s.ask && JSON.stringify([s.id, s.ask.questions]) === dock.dataset.ask) return;
+  dock.dataset.ask = s.ask ? JSON.stringify([s.id, s.ask.questions]) : "";
   lastDockKey = key;
   const draft = $("#msg")?.value ?? S.drafts[s.id] ?? "";
   let html = "";

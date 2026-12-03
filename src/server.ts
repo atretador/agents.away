@@ -773,6 +773,16 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
     const a = sessions.get(s.id)?.ask;
     if (!a) return err("No question is showing in that session any more", 409);
     const b = await body();
+    if (b.cancel === true) {
+      // Esc on the form, but only while the form is still on screen (Esc elsewhere would interrupt Claude).
+      const screen = await capture(s.tmux.socket, s.tmux.pane);
+      const f = screen ? detectAskForm(screen) : null;
+      if (!f || f.review) return err("No question is showing in that session any more", 409);
+      await sendKeys(s.tmux.socket, s.tmux.pane, ["Escape"]);
+      hs(s.id).attention = null;
+      setTimeout(refreshNow, 250);
+      return json({ ok: true });
+    }
     const answers: AskAnswer[] = (Array.isArray(b.answers) ? b.answers : []).map((x: any) => ({
       pick: (Array.isArray(x?.pick) ? x.pick : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0),
       other: typeof x?.other === "string" ? x.other.slice(0, 2000) : undefined,
