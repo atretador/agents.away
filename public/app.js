@@ -1216,11 +1216,13 @@ function applyTermSize() {
     const avail = ($("#termwrap")?.clientWidth ?? innerWidth) - 16;
     size = Math.max(4, Math.min(18, Math.floor((avail / (cols * charRatio)) * 10) / 10));
   }
-  pre.style.setProperty("--term-size", size + "px");
+  // Scale with CSS zoom on a fixed 12px font: browsers and Android's WebView refuse font sizes below ~8px.
+  pre.style.setProperty("--term-size", "12px");
+  pre.style.zoom = String(size / 12);
 }
 function bumpTerm(d) {
   prefs.termFit = false; $("#t-fit")?.classList.remove("on");
-  prefs.termSize = Math.max(6, Math.min(22, prefs.termSize + d));
+  prefs.termSize = Math.max(4, Math.min(30, prefs.termSize + d));
   savePrefs(); applyTermSize(); toast(tr("Text size {size}px", { size: prefs.termSize }));
 }
 addEventListener("resize", () => applyTermSize());
@@ -1229,13 +1231,13 @@ function pinchTerm(wrap) {
   let d0 = 0, size0 = 0;
   const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
   wrap.addEventListener("touchstart", (e) => {
-    if (e.touches.length === 2) { d0 = dist(e.touches); size0 = parseFloat(getComputedStyle($("#term")).getPropertyValue("--term-size")) || prefs.termSize; }
+    if (e.touches.length === 2) { d0 = dist(e.touches); size0 = prefs.termFit ? (parseFloat($("#term").style.zoom) || 1) * 12 : prefs.termSize; }
   }, { passive: true });
   wrap.addEventListener("touchmove", (e) => {
     if (e.touches.length !== 2 || !d0) return;
     e.preventDefault();
     prefs.termFit = false; $("#t-fit")?.classList.remove("on");
-    prefs.termSize = Math.round(Math.max(5, Math.min(30, size0 * dist(e.touches) / d0)) * 10) / 10;
+    prefs.termSize = Math.round(Math.max(4, Math.min(30, size0 * dist(e.touches) / d0)) * 10) / 10;
     applyTermSize();
   }, { passive: false });
   const end = (e) => { if (e.touches.length < 2 && d0) { d0 = 0; savePrefs(); } };
