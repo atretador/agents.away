@@ -3,6 +3,11 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## 0.3.2 — 2026-12-04
+
+- Download buttons show a spinner and a "Downloading…" message while the file is on its way, and further taps
+  no longer queue extra copies.
+
 ## 0.3.1 — 2026-12-04
 
 - Download button in the full-screen image viewer and under every image or video of a review; it saves the

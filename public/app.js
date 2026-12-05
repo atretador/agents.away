@@ -1778,6 +1778,7 @@ async function renderReview(id) {
     catch (e) { toast(e.message, true); }
   });
   app.querySelectorAll("[data-dl]").forEach((b) => (b.onclick = () => downloadMedia(b.dataset.dl)));
+  markDownloads();
   const gallery = [...app.querySelectorAll("img[data-full]")].map((x) => x.dataset.full);
   app.querySelectorAll("img[data-full]").forEach((img) => (img.onclick = () => lightbox(img.dataset.full, gallery)));
   app.querySelectorAll("[data-d]").forEach((b) => (b.onclick = async () => {
@@ -1801,17 +1802,40 @@ function mediaName(url) {
   return name.replace(/^\d{8}-\d{6}-\w{4}-/, "") || "download";
 }
 
+/** Downloads in progress (URL path → fallback timer): their buttons stay busy, and more taps don't queue copies. */
+const DOWNLOADS = new Map();
+const dlKey = (url) => { const u = new URL(url, location.href); return u.protocol === "data:" ? u.href : u.pathname + u.search; };
+function markDownloads() {
+  document.querySelectorAll("[data-dl]").forEach((b) => {
+    const busy = DOWNLOADS.has(dlKey(b.dataset.dl));
+    b.classList.toggle("busy", busy); b.setAttribute("aria-busy", String(busy));
+  });
+}
+function endDownload(key) { clearTimeout(DOWNLOADS.get(key)); DOWNLOADS.delete(key); markDownloads(); }
+// The Android app reports when its native download ends (it shows the result itself).
+addEventListener("away-download", (e) => endDownload(e.detail?.path));
+
 /** Save the original file on the phone. The Android app's WebView can't download by itself, so it does it natively. */
-function downloadMedia(url) {
-  const u = new URL(url, location.href), name = mediaName(url);
+async function downloadMedia(url) {
+  const u = new URL(url, location.href), name = mediaName(url), key = dlKey(url);
   if (u.protocol !== "data:" && u.origin !== location.origin) return void window.open(u.href, "_blank", "noopener"); // another site's image
-  if (window.AwayNative) {
-    if (u.protocol === "data:" || typeof window.AwayNative.download !== "function") return toast(tr("Update the Android app to download files"), true);
-    return void window.AwayNative.download(u.pathname + u.search, name);
-  }
-  const a = document.createElement("a");
-  a.href = u.href; a.download = name;
-  document.body.appendChild(a); a.click(); a.remove();
+  if (window.AwayNative && (u.protocol === "data:" || typeof window.AwayNative.download !== "function")) return toast(tr("Update the Android app to download files"), true);
+  if (DOWNLOADS.has(key)) return toast(tr("Already downloading…"));
+  // The timer only frees the button if nothing reports back (apps older than the "away-download" event).
+  DOWNLOADS.set(key, window.AwayNative ? setTimeout(() => endDownload(key), 20_000) : 0);
+  markDownloads(); vibrate(10); toast(tr("Downloading…"));
+  if (window.AwayNative) return void window.AwayNative.download(key, name);
+  try { // fetched here rather than by a plain link, so the page knows when the file has arrived
+    const r = await fetch(u.href);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const href = URL.createObjectURL(await r.blob());
+    const a = document.createElement("a");
+    a.href = href; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 60_000);
+    toast(tr("Downloaded"));
+  } catch { toast(tr("Couldn't download the file"), true); }
+  endDownload(key);
 }
 
 /** Full-screen view: a sharp 1600px WebP first, the untouched original one tap away.
@@ -1832,6 +1856,7 @@ function lightbox(src, list = [src]) {
   const show = (dir = 0) => {
     resetZoom();
     const u = list[i];
+    dl.dataset.dl = u; if (lb.isConnected) markDownloads();
     img.src = resizable(u) ? sized(u, 1600) : u;
     orig.hidden = !resizable(u); orig.disabled = false; orig.textContent = tr("Original quality");
     if (count) count.textContent = `${i + 1} / ${list.length}`;
@@ -1843,7 +1868,8 @@ function lightbox(src, list = [src]) {
   const onKey = (e) => { if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); else if (e.key === "Escape") close(); };
   addEventListener("keydown", onKey);
   lb.querySelector(".lb-close").onclick = close;
-  lb.querySelector(".lb-dl").onclick = () => downloadMedia(list[i]);
+  const dl = lb.querySelector(".lb-dl");
+  dl.onclick = () => downloadMedia(list[i]);
   lb.querySelector(".lb-nav.prev")?.addEventListener("click", (e) => { e.stopPropagation(); go(-1); });
   lb.querySelector(".lb-nav.next")?.addEventListener("click", (e) => { e.stopPropagation(); go(1); });
   orig.onclick = () => {
@@ -1924,6 +1950,7 @@ function lightbox(src, list = [src]) {
   lb.onclick = (e) => { if (e.target === lb) close(); };
   show();
   document.body.appendChild(lb);
+  markDownloads();
 }
 
 // ───────── sheets ─────────

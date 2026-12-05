@@ -314,7 +314,11 @@ class MainActivity : ComponentActivity() {
             val origin = p.addresses.firstOrNull { view.url?.startsWith("$it/") == true || view.url == it } ?: return@onUi
             thread {
                 val ok = runCatching { Downloads.save(this@MainActivity, p, origin + path, name) }.isSuccess
-                runOnUiThread { Toast.makeText(this@MainActivity, getString(if (ok) R.string.download_saved else R.string.download_failed), Toast.LENGTH_SHORT).show() }
+                runOnUiThread {
+                    Toast.makeText(this@MainActivity, getString(if (ok) R.string.download_saved else R.string.download_failed), Toast.LENGTH_SHORT).show()
+                    // Frees the page's busy download button (the view may be gone by now).
+                    if (webViews[profileId] === view) view.evaluateJavascript("dispatchEvent(new CustomEvent('away-download',{detail:{path:${JSONObject.quote(path)}}}))", null)
+                }
             }
         }
         @JavascriptInterface fun themeColor(css: String) = onUi { p ->
