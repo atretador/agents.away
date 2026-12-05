@@ -163,7 +163,8 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
   re-set on every switch because WebView cookies ignore the port), `NotifyService.kt` (foreground
   service, one OkHttp WebSocket per PC sending `{type: "listen"}`), `Notifier.kt`, `Receivers.kt`
   (notification actions call the same endpoints as `sw.js`). The web app detects it with
-  `window.AwayNative` (`openProfiles`, `openNotificationSettings`, `serverInfo`, `themeColor`; checked
+  `window.AwayNative` (`openProfiles`, `openNotificationSettings`, `serverInfo`, `themeColor`,
+  `download` (saves a PC file to Downloads, `Downloads.kt`); checked
   against the WebView's current origin) and then skips the service worker and Web Push. Server side:
   `listen` makes `pushAll` (via `setPushTap`) send `{type: "notify", …payload}` to that socket, and on
   each `listen` the server replays what's still pending (`replay: true`; the app skips ones it already

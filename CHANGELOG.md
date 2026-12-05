@@ -3,6 +3,15 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## 0.3.1 — 2026-12-04
+
+- Download button in the full-screen image viewer and under every image or video of a review; it saves the
+  original file. The Android app saves to Downloads (install this version's app to get it).
+- Question card: it fits the phone screen (the questions scroll, header and buttons stay visible), can be
+  collapsed to read the chat behind it, has a Cancel button, and works again with newer Claude Code's `│`
+  question gutter.
+- Terminal tab: pinch to zoom the text, including sizes below 8px.
+
 ## 0.3.0 — 2026-11-27
 
 ### pi

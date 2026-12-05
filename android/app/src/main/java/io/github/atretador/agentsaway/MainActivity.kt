@@ -36,6 +36,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -306,6 +307,15 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun serverInfo(json: String) = onUi { p ->
             val name = runCatching { JSONObject(json).optString("profile") }.getOrNull()?.trim().orEmpty()
             if (name.isNotEmpty() && name != p.name) { p.name = name; store.save(p); updateShortcuts(); NotifyService.start(this@MainActivity) }
+        }
+        /** Save one of this PC's files (an image or video shown in the page) to the phone's Downloads. */
+        @JavascriptInterface fun download(path: String, name: String) = onUi { p ->
+            if (!path.startsWith("/") || path.startsWith("//")) return@onUi
+            val origin = p.addresses.firstOrNull { view.url?.startsWith("$it/") == true || view.url == it } ?: return@onUi
+            thread {
+                val ok = runCatching { Downloads.save(this@MainActivity, p, origin + path, name) }.isSuccess
+                runOnUiThread { Toast.makeText(this@MainActivity, getString(if (ok) R.string.download_saved else R.string.download_failed), Toast.LENGTH_SHORT).show() }
+            }
         }
         @JavascriptInterface fun themeColor(css: String) = onUi { p ->
             if (current?.id == p.id) parseCssColor(css)?.let { setBarColor(it) }

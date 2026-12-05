@@ -233,6 +233,8 @@ export default {
   "Close": "Fechar",
   "Previous image": "Imagem anterior",
   "Next image": "Próxima imagem",
+  "Download": "Baixar",
+  "Update the Android app to download files": "Atualize o app Android para baixar arquivos",
   "Original quality": "Qualidade original",
   "Loading original…": "Carregando o original…",
   "Couldn't load original": "Não foi possível carregar o original",

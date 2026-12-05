@@ -49,4 +49,6 @@
     <string name="pair_fingerprint_mismatch">O certificado do PC não corresponde ao código de pareamento. Algo entre este celular e o PC pode estar interceptando a conexão.</string>
     <string name="pair_cert_mismatch">O certificado HTTPS do PC não é válido para este endereço. No PC, rode bin/agents-away-certs e reinicie o Agents Away.</string>
     <string name="pair_expired">Este código de pareamento expirou ou já foi usado. Rode agents-away pair de novo.</string>
+    <string name="download_saved">Salvo em Downloads</string>
+    <string name="download_failed">Não foi possível baixar o arquivo</string>
 </resources>

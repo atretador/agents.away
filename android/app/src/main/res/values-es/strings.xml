@@ -49,4 +49,6 @@
     <string name="pair_fingerprint_mismatch">El certificado del PC no coincide con el código de vinculación. Algo entre este teléfono y el PC podría estar interceptando la conexión.</string>
     <string name="pair_cert_mismatch">El certificado HTTPS del PC no es válido para esta dirección. En el PC, ejecuta bin/agents-away-certs y reinicia Agents Away.</string>
     <string name="pair_expired">Este código de vinculación caducó o ya se usó. Vuelve a ejecutar agents-away pair.</string>
+    <string name="download_saved">Guardado en Descargas</string>
+    <string name="download_failed">No se pudo descargar el archivo</string>
 </resources>

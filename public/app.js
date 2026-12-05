@@ -103,6 +103,7 @@ const KINDS = ["claude", "opencode", "pi"];
 const kindOf = (s) => (KINDS.includes(s?.kind) ? s.kind : "claude");
 /** Which coding agent a session belongs to: shown on every card and in the session header. */
 const agentBadge = (kind, extra = "") => `<span class="chip agent k-${kind}">${agentName(kind)}${extra ? " · " + esc(extra) : ""}</span>`;
+I.download = '<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/>';
 I.swap = '<path d="M7 7h11l-3-3M17 17H6l3 3"/>';
 /** Ask the server for a resized WebP (360 thumbs, 800 chat/notification, 1600 full view). */
 const sized = (url, w) => url + (url.includes("?") ? "&" : "?") + "w=" + w;
@@ -1748,7 +1749,7 @@ async function renderReview(id) {
       <h1>${esc(r.title)}</h1>
       ${r.session?.cwd ? `<div class="from"><span class="chip">${esc(r.session.cwd.split("/").pop())}</span></div>` : ""}
       ${r.message ? `<div class="msg">${esc(r.message)}</div>` : ""}
-      <div class="gallery ${r.media.length === 1 ? "single" : ""}">${r.media.map((m, i) => `<figure>${m.type.startsWith("video/") ? `<video src="${m.url}" controls playsinline loop></video>` : `<img src="${sized(m.url, 1600)}" data-full="${m.url}" alt="" loading="${i ? "lazy" : "eager"}" decoding="async">`}${r.media.length > 1 ? `<figcaption>${i + 1} / ${r.media.length}</figcaption>` : ""}</figure>`).join("")}</div>
+      <div class="gallery ${r.media.length === 1 ? "single" : ""}">${r.media.map((m, i) => `<figure>${m.type.startsWith("video/") ? `<video src="${m.url}" controls playsinline loop></video>` : `<img src="${sized(m.url, 1600)}" data-full="${m.url}" alt="" loading="${i ? "lazy" : "eager"}" decoding="async">`}<figcaption>${r.media.length > 1 ? `<span>${i + 1} / ${r.media.length}</span>` : ""}<button class="btn ghost dl" data-dl="${m.url}">${icon("download")} ${tr("Download")}</button></figcaption></figure>`).join("")}</div>
       ${r.status === "pending" ? `
       <div class="answer">
         <textarea id="rcomment" placeholder="${tr("Comment (optional for approve)…")}">${esc(draft)}</textarea>
@@ -1776,6 +1777,7 @@ async function renderReview(id) {
     try { await api(`/api/review/${id}/dismiss`, {}); toast(tr("Dismissed")); await loadState(); }
     catch (e) { toast(e.message, true); }
   });
+  app.querySelectorAll("[data-dl]").forEach((b) => (b.onclick = () => downloadMedia(b.dataset.dl)));
   const gallery = [...app.querySelectorAll("img[data-full]")].map((x) => x.dataset.full);
   app.querySelectorAll("img[data-full]").forEach((img) => (img.onclick = () => lightbox(img.dataset.full, gallery)));
   app.querySelectorAll("[data-d]").forEach((b) => (b.onclick = async () => {
@@ -1790,6 +1792,28 @@ async function renderReview(id) {
   }));
 }
 
+/** A file name for a shown image or video: from /api/file's path, else the URL's last segment. */
+function mediaName(url) {
+  if (url.startsWith("data:")) return "image." + (/^data:image\/(\w+)/.exec(url)?.[1] ?? "png");
+  const u = new URL(url, location.href);
+  let name = (u.searchParams.get("path") ?? u.pathname).split("/").pop();
+  if (!u.searchParams.has("path")) { try { name = decodeURIComponent(name); } catch {} }
+  return name.replace(/^\d{8}-\d{6}-\w{4}-/, "") || "download";
+}
+
+/** Save the original file on the phone. The Android app's WebView can't download by itself, so it does it natively. */
+function downloadMedia(url) {
+  const u = new URL(url, location.href), name = mediaName(url);
+  if (u.protocol !== "data:" && u.origin !== location.origin) return void window.open(u.href, "_blank", "noopener"); // another site's image
+  if (window.AwayNative) {
+    if (u.protocol === "data:" || typeof window.AwayNative.download !== "function") return toast(tr("Update the Android app to download files"), true);
+    return void window.AwayNative.download(u.pathname + u.search, name);
+  }
+  const a = document.createElement("a");
+  a.href = u.href; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
 /** Full-screen view: a sharp 1600px WebP first, the untouched original one tap away.
  *  With a list it's a gallery: swipe (when not zoomed), side arrows or ←/→ to move between images. */
 function lightbox(src, list = [src]) {
@@ -1799,7 +1823,8 @@ function lightbox(src, list = [src]) {
   const many = list.length > 1;
   const resizable = (u) => !/\.(gif|svg)(\?|$)/i.test(u) && !/\.(gif|svg)$/i.test(decodeURIComponent(u.split("path=")[1] ?? ""));
   lb.innerHTML = `<img alt="">
-    <button class="icon-btn" aria-label="${tr("Close")}">${icon("x")}</button>
+    <button class="icon-btn lb-close" aria-label="${tr("Close")}">${icon("x")}</button>
+    <button class="icon-btn lb-dl" aria-label="${tr("Download")}">${icon("download")}</button>
     ${many ? `<div class="lb-count"></div><button class="lb-nav prev" aria-label="${tr("Previous image")}">${icon("back")}</button><button class="lb-nav next" aria-label="${tr("Next image")}">${icon("back")}</button>` : ""}
     <button class="btn lb-orig" hidden>${tr("Original quality")}</button>`;
   const img = lb.querySelector("img"), orig = lb.querySelector(".lb-orig"), count = lb.querySelector(".lb-count");
@@ -1817,7 +1842,8 @@ function lightbox(src, list = [src]) {
   const close = () => { lb.remove(); removeEventListener("keydown", onKey); };
   const onKey = (e) => { if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); else if (e.key === "Escape") close(); };
   addEventListener("keydown", onKey);
-  lb.querySelector(".icon-btn").onclick = close;
+  lb.querySelector(".lb-close").onclick = close;
+  lb.querySelector(".lb-dl").onclick = () => downloadMedia(list[i]);
   lb.querySelector(".lb-nav.prev")?.addEventListener("click", (e) => { e.stopPropagation(); go(-1); });
   lb.querySelector(".lb-nav.next")?.addEventListener("click", (e) => { e.stopPropagation(); go(1); });
   orig.onclick = () => {

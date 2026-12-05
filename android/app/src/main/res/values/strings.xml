@@ -50,4 +50,6 @@
     <string name="pair_fingerprint_mismatch">The PC\'s certificate doesn\'t match the pairing code. Something between this phone and the PC may be intercepting the connection.</string>
     <string name="pair_cert_mismatch">The PC\'s HTTPS certificate isn\'t valid for this address. On the PC, run bin/agents-away-certs and restart Agents Away.</string>
     <string name="pair_expired">This pairing code has expired or was already used. Run agents-away pair again.</string>
+    <string name="download_saved">Saved to Downloads</string>
+    <string name="download_failed">Couldn\'t download the file</string>
 </resources>
