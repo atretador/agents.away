@@ -801,7 +801,7 @@ function renderDock(s) {
     <div class="composer">
       <button class="icon-btn ${S.keysOpen ? "on" : ""}" id="kbtn" aria-label="${tr("Keys")}">${icon("keys")}</button>
       <button class="icon-btn" id="abtn" aria-label="${tr("Attach image or file")}">${icon("clip")}</button>
-      <input type="file" id="afile" accept="image/*,application/pdf,text/*,.md,.json,.log,.csv" multiple hidden>
+      <input type="file" id="afile" multiple hidden>
       <textarea id="msg" rows="1" placeholder="${ocTerm ? tr("Type into the terminal…") : tr("Message {agent}…", { agent: agentName(s.kind) })}" enterkeyhint="send"></textarea>
       <button class="icon-btn send" id="sendbtn" aria-label="${tr("Send")}" disabled>${icon("send")}</button>
     </div>`;
@@ -852,7 +852,7 @@ function renderDock(s) {
   const drawAtts = () => {
     const box = $("#atts");
     if (!box) return;
-    box.innerHTML = atts.map((a, i) => `<div class="att ${a.path ? "" : "loading"}" ${a.preview ? `style="background-image:url('${a.preview}')"` : ""}>${a.preview ? "" : esc(a.name.slice(-18))}<button class="rm" data-rm="${i}" aria-label="${tr("Remove")}">${icon("x")}</button></div>`).join("");
+    box.innerHTML = atts.map((a, i) => `<div class="att ${a.path ? "" : "loading"}" ${a.preview ? `style="background-image:url('${a.preview}')"` : ""}>${a.preview ? "" : `${icon("file")}<span class="att-name">${esc(a.name)}</span>`}<button class="rm" data-rm="${i}" aria-label="${tr("Remove")}">${icon("x")}</button></div>`).join("");
     box.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => { atts.splice(+b.dataset.rm, 1); drawAtts(); grow(); }));
   };
   ta.oninput = () => { if (ta.value === "/") { ta.value = ""; openPalette(s); } grow(); };
@@ -862,6 +862,7 @@ function renderDock(s) {
     const files = [...e.target.files];
     e.target.value = "";
     for (const f of files) {
+      if (f.size > MAX_UPLOAD) { toast(tr("{name} is too large (max 40 MB)", { name: f.name }), true); continue; }
       const a = { name: f.name, type: f.type, path: null, preview: f.type.startsWith("image/") ? URL.createObjectURL(f) : null };
       atts.push(a); drawAtts(); grow();
       try {
@@ -1031,7 +1032,13 @@ function itemEl(it, st = S.chat) {
           img.onclick = () => lightbox(full);
           box.appendChild(img);
         } else {
-          const f = document.createElement("div"); f.className = "file"; f.textContent = "📎 " + name.replace(/^\d{8}-\d{6}-\w{4}-/, "");
+          // Our own uploads can be saved back to the phone; other paths are only named.
+          const f = document.createElement(inUploads ? "button" : "div"); f.className = "file";
+          f.innerHTML = `${icon("file")}<span>${esc(name.replace(/^\d{8}-\d{6}-\w{4}-/, ""))}</span>`;
+          if (inUploads) {
+            f.type = "button"; f.dataset.dl = "/uploads/" + encodeURIComponent(name); f.title = tr("Download");
+            f.onclick = () => downloadMedia(f.dataset.dl);
+          }
           box.appendChild(f);
         }
       }
@@ -1718,6 +1725,8 @@ function renderSearch() {
   q.onkeydown = (e) => { if (e.key === "Enter") { clearTimeout(t); run(); q.blur(); } };
   if (q.value) run(); else setTimeout(() => q.focus(), 50);
 }
+
+const MAX_UPLOAD = 40 * 1024 * 1024; // same limit as /api/upload
 
 // Downscale big phone photos before upload: faster, and far fewer tokens for Claude.
 async function shrinkImage(f, max = 2000) {

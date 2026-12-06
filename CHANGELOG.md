@@ -3,6 +3,11 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## Unreleased
+
+- Attach any kind of file from the chat, not only images, PDFs and text. Files you sent show in the chat as
+  chips you can tap to download again.
+
 ## 0.3.2 — 2026-12-04
 
 - Download buttons show a spinner and a "Downloading…" message while the file is on its way, and further taps

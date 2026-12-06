@@ -94,6 +94,7 @@ export default {
   "Commands": "Comandos",
   "Esc — interrupt": "Esc — interrumpir",
   "Keys": "Teclas",
+  "{name} is too large (max 40 MB)": "{name} es demasiado grande (máx. 40 MB)",
   "Attach image or file": "Adjuntar imagen o archivo",
   "Type into the terminal…": "Escribe en la terminal…",
   "Message {agent}…": "Mensaje a {agent}…",
