@@ -5,7 +5,7 @@
 import { join } from "node:path";
 import { readdirSync, readlinkSync, existsSync, statSync, readFileSync, rmSync, openSync, readSync, closeSync } from "node:fs";
 import { CFG_DIR, HOME } from "./config";
-import type { ClaudeProc, Item, Recent } from "./claude";
+import { readRange, type ClaudeProc, type Item, type Recent } from "./claude";
 
 export const PI_REG_DIR = join(CFG_DIR, "pi");
 const PI_AGENT_DIR = process.env.PI_CODING_AGENT_DIR || join(HOME, ".pi/agent");
@@ -97,7 +97,7 @@ function headlessPi(): PiProc[] {
       if (tty && !tty.startsWith("/dev/pts")) tty = null;
       out.push({
         kind: "pi", pid, sessionId: id, cwd, tty, file: best.f, name: cwd.split("/").pop() || "pi",
-        status: Date.now() - best.m < 20_000 ? "busy" : "idle", startedAt, statusUpdatedAt: best.m, model: null, context: null,
+        status: Date.now() - best.m < 20_000 ? "busy" : "idle", startedAt, statusUpdatedAt: best.m, model: piMeta(best.f).model, context: piContextUsage(best.f),
       });
     } catch {}
   }
@@ -279,4 +279,58 @@ export async function piCatalog() {
   const value = { models, defaultModel, defaultThinking, recent: recent.slice(0, 6) };
   if (models.length) catalogCache = { at: Date.now(), value };
   return value;
+}
+
+/** "128K" / "1M" / "262144" from `pi --list-models` → tokens. */
+function parseWindow(s: string): number {
+  const m = s.match(/^([\d.]+)\s*([KkMm]?)/);
+  if (!m) return 0;
+  return Math.round(Number(m[1]) * (/k/i.test(m[2]) ? 1000 : /m/i.test(m[2]) ? 1_000_000 : 1));
+}
+
+const piCtxCache = new Map<string, { size: number; ctx: { pct: number; tokens: number; size: number; model: string | null; effort: null } | null }>();
+/** Context use of a pi transcript: the newest assistant message's usage, window from pi's model list (once loaded). */
+export function piContextUsage(path: string | null) {
+  if (!path) return null;
+  let size = 0;
+  try { size = statSync(path).size; } catch { return null; }
+  const c = piCtxCache.get(path);
+  if (c && c.size === size && c.ctx) return c.ctx;
+  let ctx: NonNullable<ReturnType<typeof piContextUsage>> | null = null;
+  const text = readRange(path, Math.max(0, size - 1024 * 1024), size);
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0 && !ctx; i--) {
+    const l = lines[i];
+    if (!l.includes('"role":"assistant"') || !l.includes('"usage"')) continue;
+    try {
+      const m = JSON.parse(l)?.message, u = m?.usage;
+      if (m?.role !== "assistant" || !u || m.stopReason === "error" || m.stopReason === "aborted") continue;
+      const tokens = Number(u.totalTokens) || (u.input ?? 0) + (u.output ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+      const model = typeof m.model === "string" ? m.model : null;
+      const entry = catalogCache?.value.models.find(x => x.name === model && (!m.provider || x.provider === m.provider)) ?? catalogCache?.value.models.find(x => x.name === model);
+      const win = entry ? parseWindow(entry.context) : 0;
+      if (tokens > 0 && win > 0) ctx = { tokens, size: win, pct: Math.min(100, Math.round((tokens / win) * 100)), model, effort: null };
+    } catch {}
+  }
+  piCtxCache.set(path, { size, ctx });
+  return ctx;
+}
+
+const piMetaCache = new Map<string, { size: number; meta: { model: string | null; thinking: string | null } }>();
+/** Current model and thinking level of a pi transcript: the last model_change / thinking_level_change entries. */
+export function piMeta(path: string | null) {
+  const none = { model: null, thinking: null };
+  if (!path) return none;
+  let size = 0;
+  try { size = statSync(path).size; } catch { return none; }
+  const c = piMetaCache.get(path);
+  if (c && c.size === size) return c.meta;
+  const meta: { model: string | null; thinking: string | null } = { model: null, thinking: null };
+  const scan = (text: string) => {
+    if (!meta.model) meta.model = [...text.matchAll(/"type":"model_change"[^\n]*?"modelId":"([^"]+)"/g)].pop()?.[1] ?? null;
+    if (!meta.thinking) meta.thinking = [...text.matchAll(/"type":"thinking_level_change"[^\n]*?"thinkingLevel":"([^"]+)"/g)].pop()?.[1] ?? null;
+  };
+  try { scan(readRange(path, Math.max(0, size - 1024 * 1024), size)); if (!meta.model || !meta.thinking) scan(head(path, 64 * 1024)); } catch {}
+  piMetaCache.set(path, { size, meta });
+  return meta;
 }

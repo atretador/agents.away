@@ -15,7 +15,7 @@ import {
 } from "./claude";
 import { detectAskForm, answerAsk, sameQuestion, type AskAnswer } from "./tmux";
 import { askQuestions, pendingAsk, isSessionId, type AskQuestion } from "./claude";
-import { listPiProcs, piTitle, recentPiSessions, PI_SESSIONS_DIR, rememberFirst, pendingFirstMessage, piCatalog, PI_THINKING } from "./pi";
+import { listPiProcs, piTitle, recentPiSessions, PI_SESSIONS_DIR, rememberFirst, pendingFirstMessage, piCatalog, PI_THINKING, piContextUsage, piMeta } from "./pi";
 import { onToolHook, toolForScreen, toolLine } from "./approval";
 import { setPushTap, type PushPayload } from "./push";
 import { addSubscription, removeSubscription, pushAll, subscriptionCount, type PushPayload } from "./push";
@@ -160,7 +160,7 @@ async function refresh() {
     else if (p.status === "busy" && !(h.doneAt > h.promptAt && h.doneAt > p.statusUpdatedAt)) status = "working";
     else status = "idle";
     sessions.set(p.sessionId, {
-      ...(pi ? { kind: "pi", modelName: pi.model } : {}),
+      ...(pi ? { kind: "pi", modelName: pi.model ?? piMeta(tpath).model, effort: piMeta(tpath).thinking } : {}),
       id: p.sessionId, pid: p.pid, name: p.name, title: pi ? (piTitle(tpath, p.name === basename(p.cwd) ? null : p.name) ?? pendingFirstMessage(p.sessionId, tpath, pane?.session)?.replace(/\s+/g, " ").trim().slice(0, 80) ?? null) : sessionTitle(tpath), cwd: p.cwd, status,
       tmux: pane ? { socket: pane.socket, pane: pane.paneId, session: pane.session, attached: pane.attached, cols: pane.width } : null,
       attention: h.attention, prompt, lastInputAt: ttyLastInput(p.tty),
@@ -210,6 +210,8 @@ function refreshNow() {
   return refreshing;
 }
 setInterval(refreshNow, 1500);
+// Context windows of pi models (for sessions the extension does not cover) come from the model list.
+piCatalog().catch(() => {}); setInterval(() => { piCatalog().catch(() => {}); }, 5 * 60_000);
 
 function cwdOfTranscript(id: string): string | null {
   const path = transcriptPath(id);
@@ -958,7 +960,7 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
   if ((mm = m(/^\/api\/session\/([\w-]+)\/info$/))) {
     const live = sessions.get(mm[1]);
     const path = transcriptPath(mm[1], live?.cwd);
-    return json({ id: mm[1], live: !!live, kind: live?.kind ?? (path?.startsWith(PI_SESSIONS_DIR) ? "pi" : "claude"), cwd: live?.cwd ?? cwdOfTranscript(mm[1]), title: live?.kind === "pi" || path?.startsWith(PI_SESSIONS_DIR) ? piTitle(path) : sessionTitle(path), prefs: getPref(mm[1]), context: contextUsage(path), agents: agentCountsFor(mm[1], path, !!live) });
+    return json({ id: mm[1], live: !!live, kind: live?.kind ?? (path?.startsWith(PI_SESSIONS_DIR) ? "pi" : "claude"), cwd: live?.cwd ?? cwdOfTranscript(mm[1]), title: live?.kind === "pi" || path?.startsWith(PI_SESSIONS_DIR) ? piTitle(path) : sessionTitle(path), prefs: getPref(mm[1]), context: path?.startsWith(PI_SESSIONS_DIR) || live?.kind === "pi" ? piContextUsage(path) : contextUsage(path), agents: agentCountsFor(mm[1], path, !!live) });
   }
   if (p === "/api/upload" && req.method === "POST") {
     const fd = await req.formData();
