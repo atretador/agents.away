@@ -84,7 +84,9 @@ function readMeta(dir: string, id: string): MetaEntry | null {
   try { meta = JSON.parse(readFileSync(p, "utf8")); } catch {}
   let startedAt = c?.startedAt ?? 0;
   if (!startedAt) {
-    const m = readRange(join(dir, `agent-${id}.jsonl`), 0, 8192).match(/"timestamp":"([^"]+)"/);
+    let head = "";
+    try { head = readRange(join(dir, `agent-${id}.jsonl`), 0, 8192); } catch {} // meta can exist before the transcript
+    const m = head.match(/"timestamp":"([^"]+)"/);
     startedAt = m ? Date.parse(m[1]) || 0 : 0;
   }
   const e = { mtime, meta, startedAt: startedAt || mtime };

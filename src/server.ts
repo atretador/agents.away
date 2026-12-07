@@ -314,6 +314,12 @@ async function onHook(ev: any) {
       h.attention = { message: msg, at: Date.now() };
       await Bun.sleep(400);
       await refreshNow();
+      // Auto mode / permission rules can accept the call right after Claude Code sends this notification.
+      // If the pane shows no menu (give the dialog a moment to draw first), it is already handled: no
+      // card, no push, and the session must not stay "waiting" until the command finishes.
+      let c = sessions.get(id);
+      if (c?.tmux && !c.prompt && !c.ask) { await Bun.sleep(900); await refreshNow(); c = sessions.get(id); }
+      if (c?.tmux && !c.prompt && !c.ask) { h.attention = null; await refreshNow(); return; }
     }
     const cur = sessions.get(id);
     if (cur?.ask && !idle) h.attention = { message: askLine(cur.ask), at: Date.now() };
