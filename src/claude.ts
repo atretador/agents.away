@@ -94,7 +94,7 @@ export type Item =
   | { k: "user"; text: string; ts?: string }
   | { k: "command"; text: string; ts?: string }
   | { k: "text"; text: string; ts?: string }
-  | { k: "thinking"; text: string; ts?: string } // a thinking model's reasoning (OpenCode), shown collapsed
+  | { k: "thinking"; text: string; ts?: string } // a thinking model's reasoning or narration summary, shown collapsed
   | { k: "tool"; id: string; name: string; summary: string; detail: string; ts?: string; until?: number } // until: a timed wait ends (ms)
   | { k: "result"; id: string; text: string; error: boolean }
   | { k: "queued"; text: string; ts?: string }
@@ -126,8 +126,13 @@ function toolSummary(name: string, input: any): string {
 
 const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 
+/** Claude Code wraps a message pasted into the terminal (or a phone message that looks like one) in
+ *  <pasted_content id="x">…</pasted_content id="x">; show and match it as the text that was typed. */
+const PASTED = /^<pasted_content id="[^"]*">\n?([\s\S]*?)\n?<\/pasted_content id="[^"]*">$/;
+const unwrapPasted = (s: string) => s.trim().replace(PASTED, "$1").trim();
+
 function userText(s: string): Item | null {
-  s = s.replace(REMINDER, "").trim();
+  s = unwrapPasted(s.replace(REMINDER, ""));
   if (!s) return null;
   const cmd = s.match(/<command-name>([^<]*)<\/command-name>/);
   if (cmd) {
@@ -176,7 +181,7 @@ function parseOne(o: any, items: Item[], setTitle: (t: string) => void, sidechai
     if (o.type === "queue-operation") {
       const c = typeof o.content === "string" ? o.content : "";
       if (o.operation === "enqueue") { if (c && !c.startsWith("<")) items.push({ k: "queued", text: c, ts }); }
-      else items.push({ k: "unqueue", text: c || undefined, ts });
+      else items.push({ k: "unqueue", text: unwrapPasted(c) || undefined, ts });
       return;
     }
     if (o.type === "attachment" && o.attachment?.type === "queued_command") {
@@ -205,6 +210,7 @@ function parseOne(o: any, items: Item[], setTitle: (t: string) => void, sidechai
       if (!Array.isArray(c)) return;
       for (const b of c) {
         if (b.type === "text" && b.text?.trim()) items.push({ k: "text", text: b.text, ts });
+        else if (b.type === "thinking" && b.thinking?.trim()) items.push({ k: "thinking", text: clip(b.thinking.trim(), 4000), ts }); // the "· summary" narration
         else if (b.type === "tool_use") {
           const until = waitUntil(b.name, b.input, ts);
           items.push({ k: "tool", id: b.id, name: b.name, summary: toolSummary(b.name, b.input), detail: clip(JSON.stringify(b.input, null, 2), 1500), ts, ...(until ? { until } : {}) });

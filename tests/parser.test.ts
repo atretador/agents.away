@@ -7,6 +7,23 @@ import * as L from "./lines";
 const parse = (...lines: string[]) => parseLines(lines.join("\n") + "\n").items;
 
 describe("parseLines", () => {
+  test("a <pasted_content> wrapper is removed so the delivered message matches the phone's pending bubble", () => {
+    const w = '<pasted_content id="fd16">\n[Attached image: /x.png]\n\nlook\n</pasted_content id="fd16">';
+    const items = parse(
+      JSON.stringify({ type: "queue-operation", operation: "remove", content: w, reason: "absorbed_mid_turn" }),
+      JSON.stringify({ parentUuid: "a", type: "attachment", attachment: { type: "queued_command", prompt: w } }),
+    );
+    expect(items.map((i: any) => [i.k, i.text])).toEqual([["unqueue", "[Attached image: /x.png]\n\nlook"], ["user", "[Attached image: /x.png]\n\nlook"]]);
+  });
+
+  test("thinking blocks (the terminal's \"summary\" lines) become collapsed thinking items; empty ones are skipped", () => {
+    const items = parse(
+      L.assistant([{ type: "thinking", thinking: "The build went through.\n\n", signature: "x" }]),
+      L.assistant([{ type: "thinking", thinking: "", signature: "x" }]),
+    );
+    expect(items).toEqual([{ k: "thinking", text: "The build went through.", ts: expect.anything() }]);
+  });
+
   test("user text, assistant text and tool calls", () => {
     const items = parse(
       L.user("Fix the login bug"),

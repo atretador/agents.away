@@ -7,6 +7,10 @@ version is 0.x, minor releases may change behaviour or configuration.
 
 - pi: context size, model and thinking level now show for sessions the extension does not cover (headless
   workers, past sessions), read from the transcript and pi's model list.
+- Fix: Claude Code's "summary" narration lines (thinking blocks) were missing from the chat; they now show
+  as collapsed "Thinking" items.
+- Fix: a message Claude Code received mid-turn stayed "queued" on the phone when it was wrapped in
+  `<pasted_content>` tags in the transcript.
 
 ## 0.3.3 — 2026-12-06
 
