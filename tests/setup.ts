@@ -8,6 +8,7 @@ const root = mkdtempSync(join(tmpdir(), "agents-away-test-"));
 process.env.AWAY_CONFIG_DIR = join(root, "config");
 process.env.AWAY_DATA_DIR = join(root, "data");
 process.env.HOME = join(root, "home");
+process.env.AWAY_PI_SCAN = "0";
 mkdirSync(process.env.HOME, { recursive: true });
 process.env.AWAY_TEST_ROOT = root;
 

@@ -59,6 +59,48 @@ export function listPiProcs(): PiProc[] {
       });
     } catch {}
   }
+  // Workers started by other tools (agents.teams runs `pi --mode rpc --no-extensions`) never load our extension,
+  // so they have no pid file: find them by scanning /proc and matching their newest transcript.
+  const known = new Set(out.map((p) => p.pid));
+  for (const w of headlessPi()) if (!known.has(w.pid) && !out.some((p) => p.sessionId === w.sessionId)) out.push(w);
+  return out;
+}
+
+/** pi processes without a registry file (no extension): the session is the newest transcript of their folder. */
+function headlessPi(): PiProc[] {
+  const out: PiProc[] = [];
+  if (process.env.AWAY_PI_SCAN === "0") return out; // tests: the host's own pi processes must not leak in
+  let pids: string[] = [];
+  try { pids = readdirSync("/proc").filter((n) => /^\d+$/.test(n)); } catch { return out; }
+  for (const n of pids) {
+    const pid = Number(n);
+    try {
+      if (readFileSync(`/proc/${n}/comm`, "utf8").trim() !== "pi" || !livePid(pid)) continue;
+      const cwd = readlinkSync(`/proc/${n}/cwd`);
+      const startedAt = statSync(`/proc/${n}`).ctimeMs;
+      const dir = join(PI_SESSIONS_DIR, `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`);
+      let best: { f: string; m: number } | null = null;
+      for (const d of process.env.PI_CODING_AGENT_SESSION_DIR ? [PI_SESSIONS_DIR] : [dir]) {
+        let names: string[] = [];
+        try { names = readdirSync(d).filter((x) => x.endsWith(".jsonl")); } catch { continue; }
+        for (const f of names) {
+          let m = 0; try { m = statSync(join(d, f)).mtimeMs; } catch { continue; }
+          if (m >= startedAt - 5000 && (!best || m > best.m)) best = { f: join(d, f), m };
+        }
+        if (best) break;
+      }
+      const id = best?.f.match(/_([\w-]{1,128})\.jsonl$/)?.[1];
+      if (!best || !id) continue;
+      fileOfId.set(id, best.f);
+      let tty: string | null = null;
+      try { tty = readlinkSync(`/proc/${n}/fd/0`); } catch {}
+      if (tty && !tty.startsWith("/dev/pts")) tty = null;
+      out.push({
+        kind: "pi", pid, sessionId: id, cwd, tty, file: best.f, name: cwd.split("/").pop() || "pi",
+        status: Date.now() - best.m < 20_000 ? "busy" : "idle", startedAt, statusUpdatedAt: best.m, model: null, context: null,
+      });
+    } catch {}
+  }
   return out;
 }
 
