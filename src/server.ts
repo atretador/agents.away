@@ -889,7 +889,8 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
       await sendKeys(s.tmux.socket, s.tmux.pane, ["Escape"]);
       await Bun.sleep(300);
       await tmux(s.tmux.socket, ["send-keys", "-t", s.tmux.pane, "C-u"]);
-      await sendText(s.tmux.socket, s.tmux.pane, "/exit", true);
+      // pi dropped /exit and only knows /quit.
+      await sendText(s.tmux.socket, s.tmux.pane, s.kind === "pi" ? "/quit" : "/exit", true);
     }
     setTimeout(refreshNow, 800);
     setTimeout(refreshNow, 3000);
