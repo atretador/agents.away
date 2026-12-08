@@ -344,7 +344,7 @@ const STATUS_LABEL = { working: tr("Working"), waiting: tr("Needs you"), idle: t
 function sessionCard(s) {
   const when = s.status === "working" ? "" : ago(s.activityAt);
   const ask = s.status === "waiting" ? (s.ask ? askLine(s.ask) : s.prompt?.tool ? toolLine(s.prompt.tool) : s.prompt?.question || s.attention?.message) : null;
-  const swipe = s.canReply;
+  const swipe = s.canEnd ?? s.canReply;
   const oc = s.kind === "opencode";
   return `${swipe ? `<div class="swipe-wrap" data-sid="${esc(s.id)}"><div class="swipe-act"><span>${icon(oc ? "archive" : "power")}<b>${oc ? tr("Archive") : tr("End")}</b></span></div>` : ""}<a class="card s-card ${s.status}" href="#/s/${encodeURIComponent(s.id)}">
     <span class="dot ${s.status}"></span>
@@ -1419,7 +1419,7 @@ function wireOcForm(s, dock) {
 function openEnd(id) {
   const s = S.sessions.find((x) => x.id === id);
   if (!s) return toast(tr("Session already ended"));
-  if (!s.canReply) return toast(tr("Watch-only session — end it on the PC"), true);
+  if (!(s.canEnd ?? s.canReply)) return toast(tr("Watch-only session — end it on the PC"), true);
   if (s.kind === "opencode") {
     const { el, close } = sheet(`<h3>${tr("Archive session?")}</h3>
       <p class="muted" style="margin:0 0 16px">${s.status === "working" ? tr("“{name}” is working right now — it will be stopped and archived in OpenCode: it leaves this list, and the conversation is kept in OpenCode.", { name: esc(sname(s)) }) : tr("“{name}” will be archived in OpenCode: it leaves this list, and the conversation is kept in OpenCode.", { name: esc(sname(s)) })}</p>
@@ -1567,7 +1567,7 @@ function openSessionMenu(id) {
     <div class="toggle-row"><div class="grow"><div>${tr("Pin to top")}</div></div><input type="checkbox" class="switch" id="pinsw" ${pr.pinned ? "checked" : ""}></div>
     <div class="toggle-row"><div class="grow"><div>${tr("Mute notifications")}</div><div class="d">${tr("Still shows in the app, no pushes")}</div></div><input type="checkbox" class="switch" id="mutesw" ${pr.muted ? "checked" : ""}></div>
     <div class="spacer"></div>
-    ${s?.canReply ? `<button class="btn block" id="endb" style="color:var(--bad)">${icon(s.kind === "opencode" ? "archive" : "power")} ${s.kind === "opencode" ? tr("Archive session…") : tr("End session…")}</button>` : ""}`);
+    ${(s?.canEnd ?? s?.canReply) ? `<button class="btn block" id="endb" style="color:var(--bad)">${icon(s.kind === "opencode" ? "archive" : "power")} ${s.kind === "opencode" ? tr("Archive session…") : tr("End session…")}</button>` : ""}`);
   const save = async (patch) => {
     try { await api(`/api/session/${id}/prefs`, patch); if (S.ended?.id === id) S.ended.prefs = { ...S.ended.prefs, ...patch }; }
     catch (e) { toast(e.message, true); }

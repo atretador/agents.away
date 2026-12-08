@@ -199,7 +199,7 @@ function publicSessions() {
   return [...sessions.values()]
     .map(({ lastInputAt, ...s }) => {
       const pr = getPref(s.id);
-      return { ...s, kind: s.kind ?? "claude", canReply: !!s.tmux || s.kind === "opencode", home: s.cwd.replace(HOME, "~"), customName: pr.name ?? null, pinned: !!pr.pinned, muted: !!pr.muted };
+      return { ...s, kind: s.kind ?? "claude", canReply: !!s.tmux || s.kind === "opencode", canEnd: !!s.tmux || s.kind === "opencode" || (s.kind === "pi" && !!s.pid), home: s.cwd.replace(HOME, "~"), customName: pr.name ?? null, pinned: !!pr.pinned, muted: !!pr.muted };
     })
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.startedAt - a.startedAt);
 }
@@ -880,8 +880,18 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
     return json({ ok: true });
   }
   if ((mm = m(/^\/api\/session\/([\w-]+)\/close$/)) && req.method === "POST") {
-    const s = requireSession(mm[1]);
     const b = await body();
+    const hl = sessions.get(mm[1]);
+    if (hl?.kind === "pi" && !hl.tmux && hl.pid) {
+      // A pi process with no terminal here (e.g. an agents.teams worker): stop the process itself.
+      let comm = ""; try { comm = readFileSync(`/proc/${hl.pid}/comm`, "utf8").trim(); } catch {}
+      if (comm !== "pi") return err("That pi process is gone", 409);
+      try { process.kill(hl.pid, b.force ? "SIGKILL" : "SIGTERM"); } catch (e: any) { return err(e.message, 409); }
+      setTimeout(refreshNow, 800);
+      setTimeout(refreshNow, 3000);
+      return json({ ok: true });
+    }
+    const s = requireSession(mm[1]);
     if (b.force) {
       await tmux(s.tmux.socket, ["kill-pane", "-t", s.tmux.pane]);
     } else {
