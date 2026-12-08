@@ -35,5 +35,10 @@ function claude --wraps claude --description 'Claude Code in a Agents Away tmux 
             set -a envargs -e "$v="(string join : -- $$v)
         end
     end
+    # Claude Code's own settings (ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_MODEL, …): without them a
+    # one-shot `ANTHROPIC_BASE_URL=… claude` would start against the default endpoint and login.
+    for v in (set -nx | string match -r '^ANTHROPIC_\w+$')
+        set -a envargs -e "$v=$$v"
+    end
     tmux -L $sock -f $conf new-session -s $name -c (string replace -a '#' '##' -- $PWD) $envargs -- (command -s claude) $argv
 end

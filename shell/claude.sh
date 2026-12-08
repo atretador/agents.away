@@ -28,6 +28,12 @@ claude() {
     eval "val=\${$v:-}"
     [ -n "$val" ] && envargs+=(-e "$v=$val")
   done
+  # Claude Code's own settings (ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_MODEL, …): without them a
+  # one-shot `ANTHROPIC_BASE_URL=… claude` would start against the default endpoint and login.
+  for v in $(env | sed -nE 's/^(ANTHROPIC_[A-Za-z0-9_]*)=.*/\1/p'); do
+    eval "val=\${$v:-}"
+    envargs+=(-e "$v=$val")
+  done
   # The real binary, not this function (bash: type -P, zsh: whence -p).
   local bin
   bin=$(type -P claude 2>/dev/null || whence -p claude 2>/dev/null)
