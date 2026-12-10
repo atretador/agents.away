@@ -11,6 +11,9 @@ version is 0.x, minor releases may change behaviour or configuration.
   as collapsed "Thinking" items.
 - Fix: a message Claude Code received mid-turn stayed "queued" on the phone when it was wrapped in
   `<pasted_content>` tags in the transcript.
+- Fix: a conversation running in two panes at once (resumed in a second terminal) left one pane stuck on
+  "Starting…" forever. Each pane now gets its own card — the earliest process keeps the session id,
+  duplicates get `<id>-<pid>` — both showing the shared chat, replies going to their own pane.
 
 ## 0.3.3 — 2026-12-06
 

@@ -61,7 +61,10 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
 ## Key mechanics
 
 - **Session model:** each Claude session is `{id, status: working|attention|idle, tmux?: {socket, pane}, …}`.
-  `canReply` is true only when the session is matched to a tmux pane (or it's OpenCode).
+  `canReply` is true only when the session is matched to a tmux pane (or it's OpenCode). The same conversation
+  live in two panes (resumed in a second terminal) appears twice: the earliest process keeps the canonical
+  session id, later ones get `<id>-<pid>` (`assignSessionIds`/`aliasSession`/`canonicalSession` in claude.ts;
+  `transcriptPath` resolves an alias to the shared transcript, its title is suffixed with the tmux session name).
 - **Context % and subagents:** live Claude sessions carry `context {pct, tokens, size, model}` and
   `agents {total, running}` (`/api/session/:id/info` too for past ones). Subagents are never sessions of
   their own; `/api/session/:id/agents` lists them, `/api/session/:id/agent/:aid?from|before` pages a

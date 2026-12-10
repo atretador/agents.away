@@ -12,6 +12,7 @@ import { tmux, listPanes, capture, detectPrompt, sendKeys, sendText, chooseOptio
 import {
   listClaudeProcs, matchPane, ttyLastInput, transcriptPath, readTail, readRange, fileSize, parseLines,
   sessionTitle, lastAssistantText, recentSessions, knownProjectDirs,
+  assignSessionIds, aliasSession, canonicalSession, pruneSessionAliases,
 } from "./claude";
 import { detectAskForm, answerAsk, sameQuestion, type AskAnswer } from "./tmux";
 import { askQuestions, pendingAsk, isSessionId, type AskQuestion } from "./claude";
@@ -137,11 +138,20 @@ async function refresh() {
   const [panes, claudeProcs] = await Promise.all([listPanes(), listClaudeProcs()]);
   const procs = [...claudeProcs, ...listPiProcs()];
   const seen = new Set<string>();
-  for (const p of procs) {
+  // One conversation can be live in several panes at once (resumed in a second terminal): each process
+  // gets its own session on the phone — the earliest keeps the session id, the rest "<id>-<pid>" —
+  // instead of overwriting each other in the map and leaving the other panes stuck on "Starting…".
+  const phoneIds = assignSessionIds(procs);
+  const matchedPanes = new Set<string>();
+  for (let i = 0; i < procs.length; i++) {
+    const p = procs[i];
     if (!p.sessionId) continue;
-    seen.add(p.sessionId);
+    const id = phoneIds[i], primary = id === p.sessionId;
+    if (!primary) aliasSession(id, p.sessionId);
+    seen.add(id);
     const pi = "kind" in p && p.kind === "pi" ? p : null; // a pi session: no menus to detect, no subagents
     const pane = matchPane(p, panes);
+    if (pane) matchedPanes.add(pane.socket + pane.paneId);
     const tpath = transcriptPath(p.sessionId, p.cwd);
     const h = hs(p.sessionId);
     let prompt: Prompt | null = null, ask: Ask | null = null, bg = false, btw: Btw | null = null;
@@ -159,9 +169,12 @@ async function refresh() {
     if (prompt || ask || h.attention) status = "waiting";
     else if (p.status === "busy" && !(h.doneAt > h.promptAt && h.doneAt > p.statusUpdatedAt)) status = "working";
     else status = "idle";
-    sessions.set(p.sessionId, {
+    const baseTitle = pi ? (piTitle(tpath, p.name === basename(p.cwd) ? null : p.name) ?? pendingFirstMessage(p.sessionId, tpath, pane?.session)?.replace(/\s+/g, " ").trim().slice(0, 80) ?? null) : sessionTitle(tpath);
+    // A duplicate pane shares the conversation's title: suffix its tmux session name so the two cards differ.
+    const title = !primary && baseTitle ? `${baseTitle} · ${pane?.session ?? p.pid}` : baseTitle;
+    sessions.set(id, {
       ...(pi ? { kind: "pi", modelName: pi.model ?? piMeta(tpath).model, effort: piMeta(tpath).thinking } : {}),
-      id: p.sessionId, pid: p.pid, name: p.name, title: pi ? (piTitle(tpath, p.name === basename(p.cwd) ? null : p.name) ?? pendingFirstMessage(p.sessionId, tpath, pane?.session)?.replace(/\s+/g, " ").trim().slice(0, 80) ?? null) : sessionTitle(tpath), cwd: p.cwd, status,
+      id, pid: p.pid, name: p.name, title, cwd: p.cwd, status,
       tmux: pane ? { socket: pane.socket, pane: pane.paneId, session: pane.session, attached: pane.attached, cols: pane.width } : null,
       attention: h.attention, prompt, lastInputAt: ttyLastInput(p.tty),
       activityAt: tpath ? statSync(tpath).mtimeMs : 0, startedAt: p.startedAt, doneAt: h.doneAt,
@@ -171,9 +184,9 @@ async function refresh() {
     });
   }
   // Agents Away-socket panes Claude hasn't registered yet (e.g. sitting at the folder-trust prompt).
-  const matched = new Set([...sessions.values()].filter((s) => seen.has(s.id) && s.tmux).map((s) => s.tmux!.socket + s.tmux!.pane));
+  // matchedPanes holds every process's pane, duplicates included, so only truly unregistered panes land here.
   for (const pane of panes) {
-    if (pane.socket !== TMUX_SOCKET || matched.has(pane.socket + pane.paneId)) continue;
+    if (pane.socket !== TMUX_SOCKET || matchedPanes.has(pane.socket + pane.paneId)) continue;
     const id = `pane-${pane.socket}-${pane.paneId.slice(1)}`;
     seen.add(id);
     const screen = await capture(pane.socket, pane.paneId);
@@ -187,6 +200,7 @@ async function refresh() {
     });
   }
   for (const o of ocSessions) { seen.add(o.id); sessions.set(o.id, ocToSession(o)); }
+  pruneSessionAliases(seen);
   for (const id of [...sessions.keys()]) if (!seen.has(id)) sessions.delete(id);
   const snap = JSON.stringify(publicSessions());
   if (snap !== lastSnapshot) {
@@ -223,7 +237,7 @@ function cwdOfTranscript(id: string): string | null {
 
 /** Subagents minus the ones cleared from the list in this app. */
 function visibleAgents<T extends { id: string }>(sessionId: string, list: T[]) {
-  const hidden = getPref(sessionId).hiddenAgents;
+  const hidden = getPref(canonicalSession(sessionId)).hiddenAgents; // duplicate panes share one subagent list
   return hidden?.length ? list.filter((a) => !hidden.includes(a.id)) : list;
 }
 function agentCountsFor(sessionId: string, tpath: string | null, live: boolean) {
@@ -538,7 +552,7 @@ function startWatch(ws: ServerWebSocket<WsData>, id: string, chat: boolean, term
     return;
   }
   const path = transcriptPath(id, s?.cwd);
-  const pend = s?.kind === "pi" ? pendingFirstMessage(id, path, s.tmux?.session) : null;
+  const pend = s?.kind === "pi" ? pendingFirstMessage(canonicalSession(id), path, s.tmux?.session) : null;
   if (chat && pend !== null) { // pi hasn't written the first message yet: show it, then reset once it has
     ws.data.watch.pendingShown = true;
     ws.send(JSON.stringify({ type: "chat", id, reset: true, items: [{ k: "user", text: pend, pending: true }], start: 0, end: 0 }));
@@ -585,10 +599,10 @@ async function tickWatchers() {
     if (w.chat) {
       const path = transcriptPath(w.id, s?.cwd);
       // A message sent while this chat is open (pi writes no file until it has processed it): show it now.
-      if (!w.pendingShown && s?.kind === "pi" && pendingFirstMessage(w.id, path, s.tmux?.session) !== null) { startWatch(ws, w.id, w.chat, w.term); continue; }
+      if (!w.pendingShown && s?.kind === "pi" && pendingFirstMessage(canonicalSession(w.id), path, s.tmux?.session) !== null) { startWatch(ws, w.id, w.chat, w.term); continue; }
       if (w.pendingShown) {
         // The placeholder goes when the transcript has the message: start over from the real chat.
-        if (s?.kind !== "pi" || pendingFirstMessage(w.id, path, s.tmux?.session) === null) startWatch(ws, w.id, w.chat, w.term);
+        if (s?.kind !== "pi" || pendingFirstMessage(canonicalSession(w.id), path, s.tmux?.session) === null) startWatch(ws, w.id, w.chat, w.term);
       } else if (path) {
         const size = fileSize(path);
         if (size < w.offset) { startWatch(ws, w.id, w.chat, w.term); continue; }
@@ -758,7 +772,7 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
         R.resolveWaiters({ ...r, chatMessage: text });
       }
       await sendText(s.tmux.socket, s.tmux.pane, text, b.submit !== false);
-      if (s.kind === "pi" && b.submit !== false) rememberFirst(s.id, text); // kept only until pi's transcript has messages
+      if (s.kind === "pi" && b.submit !== false) rememberFirst(canonicalSession(s.id), text); // kept only until pi's transcript has messages
     } else if (mm[2] === "keys") {
       await sendKeys(s.tmux.socket, s.tmux.pane, Array.isArray(b.keys) ? b.keys.map(String) : []);
     } else {
@@ -770,7 +784,7 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
         else await chooseOption(s.tmux.socket, s.tmux.pane, () => Number(b.n), key);
       }
       catch (e: any) { return err(e.message, 409); }
-      hs(s.id).attention = null;
+      hs(canonicalSession(s.id)).attention = null;
     }
     setTimeout(refreshNow, 250);
     return json({ ok: true });
@@ -787,7 +801,7 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
       const f = screen ? detectAskForm(screen) : null;
       if (!f || f.review) return err("No question is showing in that session any more", 409);
       await sendKeys(s.tmux.socket, s.tmux.pane, ["Escape"]);
-      hs(s.id).attention = null;
+      hs(canonicalSession(s.id)).attention = null;
       setTimeout(refreshNow, 250);
       return json({ ok: true });
     }
@@ -807,7 +821,7 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
     try { await answerAsk(s.tmux.socket, s.tmux.pane, qs.map((q) => q.question), answers, !a.partial); }
     catch (e: any) { return err(e.message, 409); }
     finally { askBusy.delete(s.id); }
-    hs(s.id).attention = null;
+    hs(canonicalSession(s.id)).attention = null;
     setTimeout(refreshNow, 250);
     return json({ ok: true });
   }
@@ -937,8 +951,8 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
   }
   // "Clear" finished subagents from the list (only hidden in this app; Claude's files are untouched).
   if ((mm = m(/^\/api\/session\/([\w-]+)\/agents\/(clear|restore)$/)) && req.method === "POST") {
-    const id = mm[1], live = sessions.get(id);
-    const hidden = new Set(getPref(id).hiddenAgents ?? []);
+    const id = mm[1], live = sessions.get(id), cid = canonicalSession(id);
+    const hidden = new Set(getPref(cid).hiddenAgents ?? []);
     let ids: string[] = [];
     if (mm[2] === "clear") {
       const all: { id: string; status: string }[] = isOc(id) ? await OC.listAgents(id) : listAgents(transcriptPath(id, live?.cwd), !!live, false);
@@ -949,9 +963,9 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
       ids = Array.isArray(b.ids) ? b.ids.map(String) : [...hidden];
       ids.forEach((x) => hidden.delete(x));
     }
-    setPref(id, { hiddenAgents: [...hidden].slice(-500) });
+    setPref(cid, { hiddenAgents: [...hidden].slice(-500) });
     const s = sessions.get(id);
-    if (s && (s.kind ?? "claude") === "claude") { s.agents = agentCountsFor(id, transcriptPath(id, s.cwd), true); broadcast({ type: "sessions", sessions: publicSessions() }); }
+    if (s && (s.kind ?? "claude") === "claude") { s.agents = agentCountsFor(cid, transcriptPath(id, s.cwd), true); broadcast({ type: "sessions", sessions: publicSessions() }); }
     return json({ ok: true, ids });
   }
   if ((mm = m(/^\/api\/session\/([\w-]+)\/agent\/([\w-]+)$/)) && isOc(mm[1])) {
@@ -971,7 +985,8 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
   if ((mm = m(/^\/api\/session\/([\w-]+)\/info$/))) {
     const live = sessions.get(mm[1]);
     const path = transcriptPath(mm[1], live?.cwd);
-    return json({ id: mm[1], live: !!live, kind: live?.kind ?? (path?.startsWith(PI_SESSIONS_DIR) ? "pi" : "claude"), cwd: live?.cwd ?? cwdOfTranscript(mm[1]), title: live?.kind === "pi" || path?.startsWith(PI_SESSIONS_DIR) ? piTitle(path) : sessionTitle(path), prefs: getPref(mm[1]), context: path?.startsWith(PI_SESSIONS_DIR) || live?.kind === "pi" ? piContextUsage(path) : contextUsage(path), agents: agentCountsFor(mm[1], path, !!live) });
+    const cid = canonicalSession(mm[1]);
+    return json({ id: mm[1], live: !!live, kind: live?.kind ?? (path?.startsWith(PI_SESSIONS_DIR) ? "pi" : "claude"), cwd: live?.cwd ?? cwdOfTranscript(mm[1]), title: live?.kind === "pi" || path?.startsWith(PI_SESSIONS_DIR) ? piTitle(path) : sessionTitle(path), prefs: getPref(cid), context: path?.startsWith(PI_SESSIONS_DIR) || live?.kind === "pi" ? piContextUsage(path) : contextUsage(path), agents: agentCountsFor(cid, path, !!live) });
   }
   if (p === "/api/upload" && req.method === "POST") {
     const fd = await req.formData();

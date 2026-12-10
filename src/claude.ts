@@ -56,8 +56,42 @@ const transcriptCache = new Map<string, string>();
  *  (they end up in paths, URLs and the phone's HTML). */
 export const isSessionId = (id: unknown): id is string => typeof id === "string" && /^[\w-]{1,128}$/.test(id);
 
+// The same conversation can be live in two panes at once (Claude Code resumed in a second terminal):
+// both processes share one transcript, but each pane is its own session on the phone. The earliest
+// process keeps the session id; later ones get "<sessionId>-<pid>", resolved back to the shared
+// transcript by transcriptPath below.
+const sessionAliases = new Map<string, string>();
+
+export function aliasSession(alias: string, canonical: string) { sessionAliases.set(alias, canonical); }
+export function canonicalSession(id: string): string { return sessionAliases.get(id) ?? id; }
+export function pruneSessionAliases(live: Iterable<string>) {
+  const keep = new Set(live);
+  for (const a of [...sessionAliases.keys()]) if (!keep.has(a)) sessionAliases.delete(a);
+}
+
+/** Phone ids for live processes, parallel to `procs`: one canonical id per session, "<id>-<pid>" for duplicates. */
+export function assignSessionIds(procs: readonly { sessionId: string; pid: number; startedAt: number }[]): string[] {
+  const out = procs.map(() => "");
+  const used = new Set(procs.map((p) => p.sessionId).filter(Boolean));
+  const groups = new Map<string, number[]>();
+  procs.forEach((p, i) => { if (p.sessionId) groups.set(p.sessionId, [...(groups.get(p.sessionId) ?? []), i]); });
+  for (const [sessionId, idx] of groups) {
+    idx.sort((a, b) => procs[a].startedAt - procs[b].startedAt || procs[a].pid - procs[b].pid);
+    out[idx[0]] = sessionId;
+    for (const i of idx.slice(1)) {
+      const suffix = `-${procs[i].pid}`;
+      let id = sessionId.slice(0, Math.max(0, 128 - suffix.length)) + suffix;
+      for (let n = 2; used.has(id); n++) id = sessionId.slice(0, Math.max(0, 128 - suffix.length - String(n).length - 1)) + `${suffix}-${n}`;
+      used.add(id);
+      out[i] = id;
+    }
+  }
+  return out;
+}
+
 export function transcriptPath(sessionId: string, cwd?: string): string | null {
   if (!isSessionId(sessionId)) return null;
+  sessionId = canonicalSession(sessionId);
   const c = transcriptCache.get(sessionId);
   if (c && existsSync(c)) return c;
   if (cwd) {
