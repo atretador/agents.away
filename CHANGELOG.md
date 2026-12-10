@@ -3,7 +3,7 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
-## Unreleased
+## 0.3.4 — 2026-12-10
 
 - pi: context size, model and thinking level now show for sessions the extension does not cover (headless
   workers, past sessions), read from the transcript and pi's model list.
