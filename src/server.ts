@@ -14,7 +14,7 @@ import {
   sessionTitle, lastAssistantText, recentSessions, knownProjectDirs,
   assignSessionIds, aliasSession, canonicalSession, pruneSessionAliases,
 } from "./claude";
-import { detectAskForm, answerAsk, sameQuestion, type AskAnswer } from "./tmux";
+import { detectAskForm, answerAsk, sameQuestion, bareAsk, type AskAnswer } from "./tmux";
 import { askQuestions, pendingAsk, isSessionId, type AskQuestion } from "./claude";
 import { listPiProcs, piTitle, recentPiSessions, PI_SESSIONS_DIR, rememberFirst, pendingFirstMessage, piCatalog, PI_THINKING, piContextUsage, piMeta } from "./pi";
 import { onToolHook, toolForScreen, toolLine } from "./approval";
@@ -387,7 +387,7 @@ function askLine(a: Ask) {
 
 function askState(id: string, tpath: string | null, screen: string, prompt: Prompt | null): { ask: Ask | null; prompt: Prompt | null } {
   const form = detectAskForm(screen);
-  if (!form) return { ask: null, prompt };
+  if (!form) return { ask: null, prompt: prompt && bareAsk(prompt, askHooks.get(id)?.questions) };
   // The review step is an ordinary menu (Submit answers / Cancel): keep the prompt card, with a better title.
   if (form.review) return { ask: null, prompt: prompt && { ...prompt, question: "Review your answers", context: form.summary } };
   const known = askHooks.get(id) ?? pendingAsk(tpath);

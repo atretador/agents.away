@@ -94,6 +94,14 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
   "Type something" row fills and selects it (`C-u` clears it), Enter on `Next`/`Submit` finishes a
   multi-select, and Enter on "Submit answers" confirms the review step. One-question single-select
   forms submit on Enter with no review step.
+  Claude Code 2.1.346 redrew the form and both layouts are read: the bar is `  Ask  A ✔   B   Submit`
+  (`  Ask · A` for one question) under a separator, the text row is "Type something else", there is no
+  "Chat about this", the review step has no title and the hint ends in "esc to cancel". To capture a changed
+  layout, sample your own tmux pane in the background while asking a question. When neither layout matches,
+  `bareAsk` shows the hook's question on the plain menu card without the screen text.
+- **Size setting:** `prefs.scale` is a CSS `zoom` on `<body>`, so `getBoundingClientRect` and `innerHeight` are
+  screen px while CSS lengths (`dvh` included) are scaled again. Divide by `zoomOf()` when setting a length from
+  a measurement (`fitDock`, the "Newest" button), and test layout changes at a size other than 100%.
 - **Hooks:** Claude Code runs `agents-away hook` (stdin JSON) on Notification, Stop, UserPromptSubmit,
   PostToolUse and PreToolUse (all tools). The CLI forwards it to the local API `/hook`. Install with `agents-away hooks install`.
 - **Waiting** (`waitingOn` in subagents.ts): live sessions carry `waits [{kind: agent|shell, label,

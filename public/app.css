@@ -266,7 +266,7 @@ button.card { width: 100%; text-align: left; }
 }
 .dock-inner { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
 /* Never taller than the space under the top bar (keyboard open included): the card shrinks and scrolls inside. */
-.dock { display: flex; flex-direction: column; max-height: calc(100dvh - var(--top-h, 110px)); }
+.dock { display: flex; flex-direction: column; max-height: var(--dock-max, calc(100dvh - 110px)); }
 .dock-inner { width: 100%; min-height: 0; flex: 0 1 auto; }
 .dock-inner > * { flex: none; }
 .dock-inner > .prompt-card { flex: 0 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
@@ -468,8 +468,9 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 
 /* ── session top: bar + tabs ── */
 .top { position: sticky; top: 0; z-index: 20; background: color-mix(in oklab, var(--bg) 90%, transparent); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); border-bottom: 1px solid var(--line); }
-.top .bar { position: static; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; border: 0; padding-bottom: 4px; }
-.subbar { display: flex; align-items: center; gap: 10px; padding: 0 12px 8px; }
+.top .bar { position: static; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; border: 0; padding-top: calc(var(--safe-t) + 4px); padding-bottom: 2px; }
+.top .bar .icon-btn { height: 36px; }
+.subbar { display: flex; align-items: center; gap: 10px; padding: 0 12px 6px; }
 .subbar .seg { flex: none; }
 .subbar .seg button { display: flex; align-items: center; gap: 6px; padding: 6px 11px; font-size: 13px; font-weight: 600; }
 .subbar .seg button svg { width: 16px; height: 16px; }
@@ -694,7 +695,9 @@ mark { background: color-mix(in oklab, var(--accent) 30%, transparent); color: v
 
 /* row 2: tabs · alert · context · agents · (pager over model name) */
 .subbar { gap: 7px; }
-.sub-right { flex: 1 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+/* Two short lines (model; pager and effort), so the row stays as low as the tabs. */
+.sub-right { flex: 1 1 122px; min-width: 66px; display: flex; flex-wrap: wrap; justify-content: flex-end; align-content: center; align-items: center; gap: 2px 6px; }
+.sub-right .sub-model { order: -1; flex-basis: 100%; max-width: 100%; text-align: right; line-height: 13px; }
 .sub-model { font: 600 10.5px var(--mono); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 13ch; letter-spacing: .02em; }
 .sub-model:empty { display: none; }
 /* Reasoning effort, a tiny badge under the model name */
@@ -707,6 +710,9 @@ mark { background: color-mix(in oklab, var(--accent) 30%, transparent); color: v
 .subbar.compact .seg button:not(.on) { padding: 6px 9px; }
 .subbar.icons .seg button span { display: none; }
 .subbar.icons .seg button { padding: 6px 9px; }
+/* Still no room (many pills, a large size setting): the right column drops below instead of widening the page. */
+.subbar.icons { flex-wrap: wrap; row-gap: 2px; }
+.subbar.icons .sub-right { flex-basis: 66px; }
 .composer .send.stop { background: var(--bad); color: #fff; opacity: 1; }
 .composer .send.stop svg { width: 16px; height: 16px; }
 .ag-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

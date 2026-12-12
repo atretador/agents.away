@@ -3,6 +3,17 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## 0.3.7 — 2026-12-12
+
+- Questions from Claude Code 2.1.346, which draws them differently, show as question cards again, with
+  checkboxes and a Send button. Before, they showed as a plain menu with terminal text in the middle and
+  multiple-choice ones couldn't be sent. If a later version changes the screen again, the plain menu shows the
+  whole question without the terminal text.
+- With the size setting above 100%, a tall card at the bottom of a session (a long question, a long approval)
+  no longer slides its first lines under the top bar.
+- The session top bar is lower: less padding, and the model, position and effort usually take two lines instead
+  of three.
+
 ## 0.3.6 — 2026-12-12
 
 - The Android app can now update itself from the PC it's paired with: ⚙ → Android app shows the installed

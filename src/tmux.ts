@@ -213,6 +213,9 @@ export async function chooseOption(socket: string, pane: string, pick: (p: Promp
 // last "Type something" row (free text: typing/pasting there fills and selects it), for multi-select a
 // `Next`/`Submit` row, a separator, `N. Chat about this` and the `Enter to select · … · Esc to cancel` hint.
 // Multi-question forms end with a "Review your answers" step (1. Submit answers / 2. Cancel).
+// Claude Code 2.1.346 redrew it (both layouts are read): the bar is `  Ask  Colour ✔   Sizes   Submit` under a
+// separator (`  Ask · Fruit` for one question), the text row is "Type something else", there is no "Chat about this", the hint is lower case
+// ("esc to cancel") and the review step has no title.
 
 export type AskForm = {
   tabs: { header: string; done: boolean }[];
@@ -226,7 +229,7 @@ export type AskForm = {
 };
 
 const SEP = /^\s*─{20,}\s*$/;
-const OTHER_EMPTY = /^Type something\.?$/;
+const OTHER_EMPTY = /^Type something(?: else)?\.?$/;
 const normQ = (s: string) => s.replace(/\s+/g, " ").trim();
 /** Same question text (screen lines wrap, so compare normalised, and tolerate truncation). */
 export function sameQuestion(a: string, b: string) {
@@ -247,14 +250,26 @@ function parseTabBar(line: string): { header: string; done: boolean }[] | null {
   return tabs.map((x) => ({ header: x.header, done: x.mark === "☒" }));
 }
 
+/** The 2.1.346 bar: names two or more spaces apart, a ✔ after each answered one; one question: `Ask · Name`. */
+function parseAskBar(line: string): { header: string; done: boolean }[] | null {
+  const m = line.match(/^\s{1,4}Ask(?:\s{2,}| · )(\S.*)$/);
+  if (!m) return null;
+  const parts = m[1].trim().split(/\s{2,}/);
+  if (parts.length > 1 && parts[parts.length - 1] === "Submit") parts.pop();
+  return parts.map((x) => ({ header: x.replace(/\s*✔$/, ""), done: x.endsWith("✔") }));
+}
+
 export function detectAskForm(screen: string): AskForm | null {
   const lines = screen.replace(/\s+$/, "").split("\n").map((l) => l.replace(/\s+$/, ""));
   let hint = -1;
-  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 6); i--) if (/Esc to cancel|Enter to select/.test(lines[i])) { hint = i; break; }
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 6); i--) if (/Esc to cancel|Enter to select/i.test(lines[i])) { hint = i; break; }
   const noHint = hint < 0; // the review step has no hint line
   if (noHint) hint = lines.length;
-  let bar = -1, tabs: AskForm["tabs"] | null = null;
-  for (let i = hint - 1; i >= Math.max(0, hint - 80) && !tabs; i--) if ((tabs = parseTabBar(lines[i]))) bar = i;
+  let bar = -1, tabs: AskForm["tabs"] | null = null, redrawn = false;
+  for (let i = hint - 1; i >= Math.max(0, hint - 80) && !tabs; i--) {
+    if ((tabs = parseTabBar(lines[i]))) bar = i;
+    else if (SEP.test(lines[i - 1] ?? "") && (tabs = parseAskBar(lines[i]))) { bar = i; redrawn = true; }
+  }
   if (!tabs) return null;
   const body = lines.slice(bar + 1, hint);
   const optRe = /^\s*(❯)?\s*(\d{1,2})\.\s+(?:\[([ ✔])\]\s+)?(.*)$/;
@@ -262,13 +277,15 @@ export function detectAskForm(screen: string): AskForm | null {
   if (first < 1) return null;
   // Newer Claude Code draws the question with a "│ " gutter on the left.
   const head = body.slice(0, first).map((l) => l.trim().replace(/^│\s?/, "").trim()).filter(Boolean);
-  const isReview = normQ(head[0] ?? "") === "Review your answers";
+  const labels = body.slice(first).map((l) => l.match(optRe)?.[4].trim()).filter(Boolean);
+  const titled = normQ(head[0] ?? "") === "Review your answers";
+  const isReview = titled || (redrawn && labels.join("|") === "Submit answers|Cancel");
   if (noHint && !isReview) return null;
   if (isReview) {
     const options = body.slice(first).map((l) => l.match(optRe)).filter(Boolean)
       .map((m) => ({ n: +m![2], label: m![4].trim(), description: "", checked: false, sel: !!m![1] }));
     const cur = options.find((o) => o.sel);
-    return { tabs, review: true, question: "Review your answers", summary: head.slice(1), multi: false,
+    return { tabs, review: true, question: "Review your answers", summary: titled ? head.slice(1) : head, multi: false,
       options: options.map(({ sel, ...o }) => o), cursor: cur ? cur.n : -1, typed: "" };
   }
   const f: AskForm = { tabs, review: false, question: head.join(" "), summary: [], multi: false, options: [], cursor: -1, typed: "" };
@@ -277,7 +294,8 @@ export function detectAskForm(screen: string): AskForm | null {
     if (SEP.test(l)) { afterSep = true; continue; }
     const m = l.match(optRe);
     if (afterSep) { if (m) { chat = true; if (m[1]) f.cursor = -2; } continue; }
-    if (m) {
+    // (a number out of sequence is part of a typed answer that wrapped)
+    if (m && +m[2] === f.options.length + 1) {
       f.options.push({ n: +m[2], label: m[4].trim(), description: "", checked: m[3] === "✔" });
       if (m[3] !== undefined) f.multi = true;
       if (m[1]) f.cursor = +m[2];
@@ -290,10 +308,20 @@ export function detectAskForm(screen: string): AskForm | null {
   }
   if (f.options.length < 2 || f.options.some((o, i) => o.n !== i + 1)) return null;
   // Not a form unless it has its trailing rows (guards against a ☐ todo line above an ordinary menu).
-  if (!afterSep || (!chat && !OTHER_EMPTY.test(f.options[f.options.length - 1].label))) return null;
+  if (!redrawn && (!afterSep || (!chat && !OTHER_EMPTY.test(f.options[f.options.length - 1].label)))) return null;
   const other = f.options[f.options.length - 1];
+  // A typed answer replaces the label and wraps onto the lines below it.
+  if (redrawn && !OTHER_EMPTY.test(other.label)) { other.label = `${other.label} ${other.description}`.trim(); other.description = ""; }
   f.typed = OTHER_EMPTY.test(other.label) ? "" : other.label;
   return f;
+}
+
+/** A question form this version can't read shows as a plain menu. The hook says what's really being asked,
+ *  so show that question, without the screen lines above the menu (chat output, not anything to approve).
+ *  `key` stays the screen's: chooseOption compares against a fresh capture. */
+export function bareAsk(prompt: Prompt, questions?: { question: string; options: { label: string }[] }[]): Prompt {
+  const q = questions?.find((q) => q.options.every((o, i) => prompt.options[i]?.label.endsWith(o.label)));
+  return q ? { ...prompt, question: q.question, context: [], tool: null } : prompt;
 }
 
 export type AskAnswer = { pick: number[]; other?: string }; // pick: 1-based option numbers (without "Type something")
@@ -319,11 +347,12 @@ export async function answerAsk(socket: string, pane: string, questions: string[
   };
   const setOther = async (f: AskForm, text: string) => {
     text = text.replace(/\s*\n\s*/g, " ").trim();
-    if (f.typed === text) return f;
+    const squash = (t: string) => t.replace(/\s+/g, "");
+    if (squash(f.typed) === squash(text)) return f;
     let g = f.typed ? await press(["C-u"]) : f;
     if (!g) throw gone();
     if (text) { await sendText(socket, pane, text, false); g = await read(250); }
-    if (!g || normQ(g.typed) !== normQ(text)) throw new Error("Couldn't type the answer into the form");
+    if (!g || squash(g.typed) !== squash(text)) throw new Error("Couldn't type the answer into the form");
     return g;
   };
   const at = (f: AskForm) => (f.review ? questions.length : questions.findIndex((q) => sameQuestion(q, f.question)));
@@ -355,7 +384,7 @@ export async function answerAsk(socket: string, pane: string, questions: string[
         f = await press(["Space"]);
         if (!f || f.options[n - 1].checked !== want) throw new Error(`Couldn't ${want ? "tick" : "untick"} "${f?.options[n - 1]?.label ?? n}"`);
       }
-      if (normQ(a.other ?? "") !== normQ(f!.typed)) { f = await moveTo(f!, other); f = await setOther(f, a.other ?? ""); }
+      if ((a.other ?? "").replace(/\s+/g, "") !== f!.typed.replace(/\s+/g, "")) { f = await moveTo(f!, other); f = await setOther(f, a.other ?? ""); }
       f = await moveTo(f!, 0); // Next / Submit
     }
     f = await press(["Enter"]);

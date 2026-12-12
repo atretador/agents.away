@@ -171,6 +171,7 @@ function applyPrefs() {
     r.style.setProperty("--acc-d", d);
   } else { r.style.removeProperty("--acc-l"); r.style.removeProperty("--acc-d"); } // the theme's own accent
   document.body.style.zoom = String(prefs.scale);
+  requestAnimationFrame(fitDock);
   requestAnimationFrame(() => {
     const bg = getComputedStyle(document.body).backgroundColor;
     document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute("content", bg));
@@ -531,6 +532,21 @@ function saveChatScroll() {
   if (S.view?.kind === "session" && S.mode === "chat" && S.chat && $("#chat")) S.chat.y = nearBottom() ? null : scrollY;
 }
 
+// The size setting is a CSS zoom on <body>: rects and innerHeight are screen px, CSS lengths inside it are not.
+const zoomOf = (el) => (el?.offsetHeight ? el.getBoundingClientRect().height / el.offsetHeight : 1);
+// The dock is capped to the space under the top bar (app.css: --dock-max), measured between where the two are.
+// (`100dvh` minus the bar's height is zoomed too, which pushed a tall card under the bar above 100%.)
+function fitDock() {
+  const top = $(".top"), dock = $(".dock");
+  if (!top || !dock) return;
+  const bottom = Math.min(innerHeight, dock.getBoundingClientRect().bottom);
+  const space = (bottom - top.getBoundingClientRect().bottom) / zoomOf(top);
+  document.documentElement.style.setProperty("--dock-max", Math.floor(space) + "px");
+}
+const topWatch = new ResizeObserver(fitDock);
+window.addEventListener("resize", fitDock);
+window.visualViewport?.addEventListener("resize", fitDock);
+
 function renderSession(id) {
   S.chat = S.chatCache.get(id) ?? newChatState(id);
   cacheChat(S.chat);
@@ -555,8 +571,8 @@ function renderSession(id) {
     </div>
     <div id="body" style="flex:1;display:flex;flex-direction:column"></div>
     <div class="dock"><div class="dock-inner" id="dock"></div></div>`;
-  const top = $(".top"); // the dock is capped to the space under it (app.css: --top-h)
-  new ResizeObserver(() => document.documentElement.style.setProperty("--top-h", top.offsetHeight + "px")).observe(top);
+  topWatch.disconnect();
+  topWatch.observe($(".top"));
   $("#back").onclick = () => (history.length > 1 ? history.back() : (nav("#/")));
   app.querySelectorAll(".seg button").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
   $("#morebtn").onclick = () => openSessionMenu(id);
@@ -790,6 +806,7 @@ let lastDockKey = "";
 const primaryOpt = (p) => p.options.find((o) => /^yes\b/i.test(o.label))?.n ?? 1;
 function renderDock(s) {
   const dock = $("#dock");
+  requestAnimationFrame(fitDock); // once the header and the card are drawn
   const ocTerm = s.kind === "opencode" && S.mode === "term"; // OpenCode Terminal tab: the composer types into its terminal
   const key = JSON.stringify([s.id, s.canReply, s.prompt, s.ask, s.attention?.message, S.keysOpen, ocTerm, s.canBackground]);
   if (key === lastDockKey && dock.childElementCount) return;
@@ -958,11 +975,13 @@ let newestRaf = 0;
 function updateNewest() {
   cancelAnimationFrame(newestRaf);
   newestRaf = requestAnimationFrame(() => {
-    const show = S.view?.kind === "session" && S.mode === "chat" && !!$("#chat") && !nearBottom() && lockedY === null;
+    // not over the top bar, when a tall card leaves no chat showing
+    const room = ($(".dock")?.getBoundingClientRect().top ?? innerHeight) - ($(".top")?.getBoundingClientRect().bottom ?? 0);
+    const show = S.view?.kind === "session" && S.mode === "chat" && !!$("#chat") && !nearBottom() && lockedY === null && room > 52;
     if (show) {
       newestBtn.innerHTML = `${icon("down")}<span>${tr("Newest")}</span>`;
       const dock = document.querySelector(".dock");
-      newestBtn.style.bottom = `${(dock ? innerHeight - dock.getBoundingClientRect().top : 20) + 12}px`;
+      newestBtn.style.bottom = `${((dock ? innerHeight - dock.getBoundingClientRect().top : 20) + 12) / zoomOf($(".top"))}px`;
     }
     newestBtn.hidden = !show;
   });
