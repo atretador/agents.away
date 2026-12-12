@@ -62,8 +62,10 @@ its notifications straight from them, with no push service in between.
 - **Changes:** `git diff` of the session's repo.
 - **Notifications** when a session needs permission, asks you a question ("Claude is asking: …") or
   finishes, with **Allow** right in the notification. They stay quiet while you're typing at the PC.
-- **Image reviews:** Claude runs `agents-away review shot.png` and you get the image on your phone with
-  Approve / Request changes / Reject, plus a comment. The answer goes back to Claude.
+- **File reviews:** Claude runs `agents-away review shot.png` and you get the file on your phone with
+  Approve / Request changes / Reject, plus a comment. Images, videos and audio preview inline; any other file
+  (a zip, an APK, a binary…) arrives as a downloadable item, and text-like files (markdown, HTML, plain
+  text, logs) also get a **View** button that renders them in place. The answer goes back to Claude.
 - **Start, resume and end sessions** from the phone, choosing model, effort and permission mode.
 - **Search** across all past Claude Code transcripts.
 - **Claude Code, OpenCode and pi** sessions in one list, each with its chat, replies, interrupt, and starting and
@@ -126,7 +128,7 @@ folder first). It:
    (`~/.config/agents-away/certs`);
 3. links the `agents-away` command into `~/.local/bin`, plus the short alias `aa` if that name is free;
 4. adds Agents Away's hooks to `~/.claude/settings.json` (for Claude Code), keeping a backup and leaving your other hooks alone, and installs the pi extension if pi is installed;
-5. installs the `agents-away-review` skill (`agents-away skill install`), so Claude Code and OpenCode know how to send you images;
+5. installs the `agents-away-review` skill (`agents-away skill install`), so Claude Code, OpenCode and pi know how to send you files;
 6. installs a small `claude` wrapper (and a `pi` one, if pi is installed) for your shell (fish, bash or zsh) that starts interactive
    sessions inside a dedicated tmux server, so Agents Away can type into them (more on this below);
 7. installs and starts the `agents-away` systemd user service.
@@ -239,13 +241,15 @@ server API says which tool call a permission request is for.
   </tr>
 </table>
 
-### Image reviews
+### File reviews
 
 Claude Code and OpenCode use this automatically through the `agents-away-review` skill when you ask them to ("send me the
-render on my phone"). You can also run it yourself:
+render on my phone"). You can also run it yourself. Any file format works: images, videos and audio preview on the phone,
+everything else (a build artifact, a zip, an APK…) is shown as a downloadable item with its original name:
 
 ```bash
 agents-away review -t "Login page v2" -m "Is the spacing better?" shot1.png shot2.png
+agents-away review -t "Build 42" -m "Install this one?" app-debug.apk   # downloaded on the phone, not previewed
 # blocks until you answer on the phone (up to 9 min), then prints APPROVED / CHANGES REQUESTED / REJECTED + comment
 agents-away review --async …          # don't wait; the answer is typed into the session later
 agents-away review --list             # open reviews from this session
@@ -296,7 +300,7 @@ it there. Not yet supported: search.
 | `agents-away attach` / `agents-away a` | Attach this terminal to a Agents Away tmux session |
 | `agents-away review …` / `agents-away notify …` | See above |
 | `agents-away hooks install\|uninstall\|status` | Manage the Claude Code hooks and the pi extension |
-| `agents-away skill install\|uninstall\|status [--claude\|--opencode]` | The `agents-away-review` skill for Claude Code and OpenCode |
+| `agents-away skill install\|uninstall\|status [--claude\|--opencode\|--pi]` | The `agents-away-review` skill for Claude Code, OpenCode and pi |
 | `systemctl --user restart agents-away` | Restart the server (the app reloads itself) |
 | `journalctl --user -u agents-away -f` | Server logs |
 

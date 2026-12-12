@@ -299,9 +299,20 @@ const images: Record<string, Buffer> = {
   "palette.png": await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600"><rect width="1200" height="600" fill="#101218"/>${["#6c5ce7", "#00b894", "#fdcb6e", "#e17055", "#74b9ff"].map((c, i) => `<rect x="${60 + i * 222}" y="120" width="190" height="360" rx="24" fill="${c}"/>`).join("")}</svg>`)).png().toBuffer(),
 };
 const media = (id: string, names: string[]) => names.map((n) => ({ name: n, type: "image/png", url: `/media/${id}/${n}` }));
+const apkBytes = Buffer.alloc(1_200_000, 7); // fake APK payload for the download-only review below
+images["0.apk"] = apkBytes;
+const notesMd = "# Build 42 notes\n\n- Login flow **fixed**\n- Dark mode palette updated\n\nSee `report.html` for the full report.\n";
+const reportHtml = "<!doctype html><html><body style=\"font-family:system-ui;padding:16px\"><h1>Build 42 report</h1><p>All <b>312 tests</b> pass.</p><script>document.body.style.background='red'</script></body></html>";
+const buildLog = "BUILD 42\ncompile ... ok\ntests 312 passed\nartifacts: app-debug.apk (1.1 MB)\n";
+images["0.md"] = Buffer.from(notesMd);
+images["1.html"] = Buffer.from(reportHtml);
+images["2.txt"] = Buffer.from(buildLog);
+const textMedia = (id: string, items: [string, string, string][]) => items.map(([name, orig, type]) => ({ name, orig, type, size: images[name].length, url: `/media/${id}/${name}` }));
 const reviews = [
   { id: "r-hero", title: "Landing page hero — mobile spacing v3", message: "Light and dark versions. Is the CTA strong enough now, and does the headline wrap nicely?", files: [], media: media("r-hero", ["hero-light.png", "hero-dark.png"]), createdAt: now - 3 * min, session: { id: "s-landing", name: "Landing page redesign", cwd: "/home/demo/code/site" }, status: "pending", deliverToSession: false },
   { id: "r-palette", title: "Dark mode palette", message: "Five accent candidates for the dashboard charts.", files: [], media: media("r-palette", ["palette.png"]), createdAt: now - 140 * min, session: { id: "s-landing", name: "Landing page redesign" }, status: "answered", decision: "approved", comment: "Go with the purple one", respondedAt: now - 130 * min, deliverToSession: false },
+  { id: "r-build", title: "Build 42 — debug APK", message: "Download and install this one to check the new login flow.", files: [], media: [{ name: "0.apk", orig: "app-debug.apk", type: "application/vnd.android.package-archive", size: apkBytes.length, url: "/media/r-build/0.apk" }], createdAt: now - 20 * min, session: { id: "s-landing", name: "Landing page redesign" }, status: "pending", deliverToSession: false },
+  { id: "r-notes", title: "Build 42 notes & report", message: "Read the notes, check the HTML report (its script must not run), skim the log.", files: [], media: textMedia("r-notes", [["0.md", "release-notes.md", "text/markdown"], ["1.html", "report.html", "text/html"], ["2.txt", "build.log", "text/plain"]]), createdAt: now - 10 * min, session: { id: "s-landing", name: "Landing page redesign" }, status: "pending", deliverToSession: false },
 ];
 
 // ───────── server ─────────
@@ -352,7 +363,11 @@ Bun.serve({
     if (p === "/api/devices") return json({ signInDays: 30, devices: [{ id: "d1", created: now - 9 * 86400_000, lastSeen: now, expires: now + 30 * 86400_000, ua: "Mozilla/5.0 (Linux; Android 15; Pixel 9) Chrome/140", addr: "10.0.0.4", current: true }] });
     let m;
     if ((m = p.match(/^\/api\/review\/([\w-]+)$/))) return json(reviews.find((r) => r.id === m![1]) ?? {});
-    if ((m = p.match(/^\/media\/[\w-]+\/([\w.-]+)$/)) && images[m[1]]) return new Response(images[m[1]], { headers: { "content-type": "image/png", "cache-control": "max-age=3600" } });
+    if ((m = p.match(/^\/media\/[\w-]+\/([\w.-]+)$/)) && images[m[1]]) {
+      const ext = m[1].slice(m[1].lastIndexOf("."));
+      const types: Record<string, string> = { ".apk": "application/vnd.android.package-archive", ".md": "text/markdown", ".html": "text/html", ".txt": "text/plain" };
+      return new Response(images[m[1]], { headers: { "content-type": types[ext] ?? "image/png", ...(ext === ".apk" ? { "content-disposition": 'attachment; filename="app-debug.apk"' } : {}), "cache-control": "max-age=3600" } });
+    }
     if (p.startsWith("/api/")) return json({ ok: true });
     if (p.startsWith("/vendor/") && VENDOR[p.slice(8)]) return new Response(Bun.file(VENDOR[p.slice(8)]), { headers: { "content-type": "text/javascript" } });
     const file = Bun.file(join(PUBLIC, p === "/" ? "/index.html" : p));

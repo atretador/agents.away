@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Agents Away CLI: Claude Code hook forwarding, image reviews, notifications, pairing.
+// Agents Away CLI: Claude Code hook forwarding, file reviews, notifications, pairing.
 import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync, rmSync, realpathSync, copyFileSync } from "node:fs";
 import { homedir, networkInterfaces } from "node:os";
 import { X509Certificate, createHash, randomBytes } from "node:crypto";
@@ -36,7 +36,8 @@ const [cmd, ...rest] = process.argv.slice(2);
 // ── agents-away-review skill for Claude Code and OpenCode ──
 // Claude Code: ~/.claude/skills/<name>. OpenCode: ~/.config/opencode/skills/<name>, but OpenCode also
 // loads ~/.claude/skills itself (unless OPENCODE_DISABLE_CLAUDE_CODE[_SKILLS] is set), so a second copy
-// is only written when OpenCode can't already see the Claude one (or with --force).
+// is only written when OpenCode can't already see the Claude one (or with --force). pi: ~/.pi/agent/skills/<name>
+// (pi loads only that folder and a project's .pi/skills — not the Claude one — so it always gets its own copy).
 const SKILL = "agents-away-review";
 function skillSource() {
   const p = join(dirname(realpathSync(import.meta.path)), "..", "skills", SKILL, "SKILL.md");
@@ -44,11 +45,11 @@ function skillSource() {
   return readFileSync(p, "utf8");
 }
 const XDG_CFG = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
-const SKILL_DIRS = { claude: join(homedir(), ".claude", "skills", SKILL), opencode: join(XDG_CFG, "opencode", "skills", SKILL) };
+const SKILL_DIRS = { claude: join(homedir(), ".claude", "skills", SKILL), opencode: join(XDG_CFG, "opencode", "skills", SKILL), pi: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent"), "skills", SKILL) };
 const hasClaude = () => existsSync(join(homedir(), ".claude"));
 const hasOpenCode = () => existsSync(join(XDG_CFG, "opencode")) || Bun.which("opencode") !== null;
 const ocReadsClaude = () => !/^(1|true)$/i.test(process.env.OPENCODE_DISABLE_CLAUDE_CODE ?? "") && !/^(1|true)$/i.test(process.env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS ?? "");
-const skillFile = (a: "claude" | "opencode") => join(SKILL_DIRS[a], "SKILL.md");
+const skillFile = (a: "claude" | "opencode" | "pi") => join(SKILL_DIRS[a], "SKILL.md");
 function skillState(a: "claude" | "opencode", src: string) {
   if (!existsSync(skillFile(a))) return "missing";
   return readFileSync(skillFile(a), "utf8") === src ? "current" : "outdated";
@@ -56,14 +57,15 @@ function skillState(a: "claude" | "opencode", src: string) {
 
 async function skill(args: string[]) {
   const action = args.find((a) => !a.startsWith("-")) ?? "status";
-  const only = args.includes("--claude") ? "claude" : args.includes("--opencode") ? "opencode" : null;
+  const only = args.includes("--claude") ? "claude" : args.includes("--opencode") ? "opencode" : args.includes("--pi") ? "pi" : null;
   const force = args.includes("--force");
   const src = skillSource();
-  const write = (a: "claude" | "opencode") => { mkdirSync(SKILL_DIRS[a], { recursive: true }); writeFileSync(skillFile(a), src); console.log(`${a === "claude" ? "Claude Code" : "OpenCode"}: installed ${skillFile(a)}`); };
+  const write = (a: "claude" | "opencode" | "pi") => { mkdirSync(SKILL_DIRS[a], { recursive: true }); writeFileSync(skillFile(a), src); console.log(`${{ claude: "Claude Code", opencode: "OpenCode", pi: "pi" }[a]}: installed ${skillFile(a)}`); };
   if (action === "install") {
     const doClaude = only ? only === "claude" : hasClaude();
     const doOc = only ? only === "opencode" : hasOpenCode();
-    if (!doClaude && !doOc) { console.log("Neither Claude Code (~/.claude) nor OpenCode was found. Use --claude or --opencode to install anyway."); return; }
+    const doPi = only ? only === "pi" : hasPi();
+    if (!doClaude && !doOc && !doPi) { console.log("Neither Claude Code (~/.claude), OpenCode nor pi (~/.pi/agent) was found. Use --claude, --opencode or --pi to install anyway."); return; }
     if (doClaude) write("claude");
     if (doOc) {
       if (existsSync(skillFile("claude")) && ocReadsClaude() && !force) {
@@ -71,10 +73,11 @@ async function skill(args: string[]) {
         console.log(`OpenCode: uses ${skillFile("claude")} (OpenCode loads Claude Code skills too)`);
       } else write("opencode");
     }
+    if (doPi) write("pi");
     return;
   }
   if (action === "uninstall") {
-    for (const a of ["claude", "opencode"] as const) {
+    for (const a of ["claude", "opencode", "pi"] as const) {
       if (only && only !== a) continue;
       if (existsSync(SKILL_DIRS[a])) { rmSync(SKILL_DIRS[a], { recursive: true, force: true }); console.log(`Removed ${SKILL_DIRS[a]}`); }
     }
@@ -88,9 +91,12 @@ async function skill(args: string[]) {
     if (o !== "missing") console.log(`OpenCode:    ${label[o]}  ${skillFile("opencode")}`);
     else if (c !== "missing" && ocReadsClaude()) console.log(`OpenCode:    ${label[c]} (loads the Claude Code copy)`);
     else console.log(`OpenCode:    not installed${hasOpenCode() ? "" : " (OpenCode not found)"}`);
+    const piState = skillState("pi", src);
+    if (piState !== "missing") console.log(`pi:           ${label[piState]}  ${skillFile("pi")}`);
+    else console.log(`pi:           not installed${hasPi() ? "" : " (pi not found)"}`);
     return;
   }
-  console.error("agents-away skill install|uninstall|status [--claude|--opencode] [--force]"); process.exit(2);
+  console.error("agents-away skill install|uninstall|status [--claude|--opencode|--pi] [--force]"); process.exit(2);
 }
 
 /** SHA-256 fingerprint of the private CA, shown so it can be compared on the phone (the setup page is plain HTTP). */
@@ -103,7 +109,8 @@ function caFingerprint(): string | null {
 function usage() {
   console.log(`agents-away ${JSON.parse(readFileSync(join(import.meta.dir, "../package.json"), "utf8")).version} — phone companion for Claude Code and OpenCode sessions
 
-  agents-away review [options] <file>...   Send images/videos to the phone for approval
+  agents-away review [options] <file>...   Send files to the phone for approval (images/videos preview;
+                                      any other file — zip, apk, binaries… — arrives as a download)
       -t, --title <text>     Short title (default: first file name)
       -m, --message <text>   What to look at / the question to answer
       -w, --wait <seconds>   How long to block for an answer (default 540, max 600)
@@ -121,7 +128,7 @@ function usage() {
   agents-away updates on|off|check|status  Daily check for a new release on GitHub (off by default);
                                      a newer one is announced with one notification
   agents-away hooks install|uninstall|status   Manage the Claude Code hooks (and the pi extension) Agents Away needs
-  agents-away skill install|uninstall|status [--claude|--opencode]
+  agents-away skill install|uninstall|status [--claude|--opencode|--pi]
                                      The agents-away-review skill (lets agents send you things to review)
   agents-away hook                         (used by Claude Code hooks; reads JSON on stdin)`);
 }

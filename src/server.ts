@@ -22,7 +22,7 @@ import { setPushTap, type PushPayload } from "./push";
 import { addSubscription, removeSubscription, pushAll, subscriptionCount, type PushPayload } from "./push";
 import * as R from "./reviews";
 import { getPref, setPref, gitChanges, localImage, search } from "./extras";
-import { serveImage, variant, prewarm } from "./images";
+import { serveImage, serveDownload, variant, prewarm } from "./images";
 import * as OC from "./opencode";
 import * as Auth from "./auth";
 import { startUpdateChecks, newerRelease, loadState as updateState, REPO } from "./updates";
@@ -448,7 +448,15 @@ OC.subscribe(async (type, data) => {
 
 function reviewSummary(r: R.Review) {
   const { key, ...rest } = r;
-  return { ...rest, media: r.files.map((f) => ({ ...f, url: `/media/${r.id}/${f.name}?k=${key}` })) };
+  return {
+    ...rest,
+    media: r.files.map((f) => {
+      // Reviews saved before original names/sizes were kept: fall back to the on-disk name and stat the file.
+      let size = f.size;
+      if (size === undefined) { try { size = statSync(R.filePath(r, f.name)!).size; } catch {} }
+      return { ...f, orig: f.orig ?? f.name, size, url: `/media/${r.id}/${f.name}?k=${key}` };
+    }),
+  };
 }
 
 async function deliverReview(r: R.Review) {
@@ -1178,8 +1186,13 @@ Bun.serve<WsData>({
         if (!r || !(auth.ok || safeEq(url.searchParams.get("k") ?? "", r.key))) return new Response("forbidden", { status: 403 });
         const fp = R.filePath(r, name);
         if (!fp) return new Response("not found", { status: 404 });
-        const type = r.files.find((f) => f.name === name)!.type;
-        return serveImage(req, fp, type, url.searchParams.get("w"), true);
+        const f = r.files.find((x) => x.name === name)!;
+        // Images/videos/audio preview (images also resize); any other file is only ever a download —
+        // except ?view=1 on a text-like file, which serves it inline for the app's sandboxed viewer.
+        if (R.isPreviewable(f.type)) return serveImage(req, fp, f.type, url.searchParams.get("w"), true);
+        const kind = url.searchParams.get("view") === "1" ? R.textKind(f.type, f.orig ?? f.name) : null;
+        if (kind) return serveDownload(req, fp, kind === "html" ? "text/html; charset=utf-8" : "text/plain; charset=utf-8", f.orig ?? f.name, true);
+        return serveDownload(req, fp, f.type, f.orig ?? f.name);
       }
       if (PUBLIC_PATHS.has(p)) return (await serveStatic(p))!;
       if (p === "/agents-away-ca.crt") return new Response(Bun.file(join(CERT_DIR, "ca.crt")), { headers: { "content-type": "application/x-x509-ca-cert" } });

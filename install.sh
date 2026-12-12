@@ -71,7 +71,7 @@ case ":$PATH:" in *":$BIN:"*) ;; *) warn "$BIN is not on your PATH; add it so ho
 say "Claude Code hooks"
 "$ROOT/bin/agents-away" hooks install
 
-say "agents-away-review skill (lets Claude Code / OpenCode send you images to approve)"
+say "agents-away-review skill (lets Claude Code / OpenCode / pi send you files to approve)"
 "$ROOT/bin/agents-away" skill install
 
 if ((NO_SHELL)); then

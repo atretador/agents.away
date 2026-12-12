@@ -53,6 +53,23 @@ export function prewarm(paths: string[], widths: number[] = [360, 1600]) {
   })().catch(() => {});
 }
 
+/** Serve a file as a download (an attachment, never inline unless `inline` — for a sandboxed in-app view), with ETag/304 support. */
+export function serveDownload(req: Request, path: string, type: string, filename: string, inline = false) {
+  let st;
+  try { st = statSync(path); } catch { return new Response("not found", { status: 404 }); }
+  const etag = `"${Math.floor(st.mtimeMs).toString(36)}-${st.size.toString(36)}"`;
+  const flat = filename.replace(/["\\\r\n]/g, "_").replace(/[^\x20-\x7e]/g, "_") || "file";
+  const headers: Record<string, string> = {
+    "content-type": type || "application/octet-stream",
+    etag,
+    "cache-control": "private, max-age=31536000, immutable",
+    "content-security-policy": "sandbox",
+  };
+  if (!inline) headers["content-disposition"] = `attachment; filename="${flat}"; filename*=UTF-8''${encodeURIComponent(filename.replace(/["\r\n]/g, "_"))}`;
+  if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+  return new Response(Bun.file(path), { headers });
+}
+
 /** Serve an image file, optionally as a resized WebP, with ETag/304 support. */
 export async function serveImage(req: Request, path: string, type: string, wParam: string | null, immutable = false) {
   const w = snapWidth(wParam);

@@ -1,12 +1,12 @@
 ---
 name: agents-away-review
-description: Send images or short videos (screenshots, renders, model previews, UI mockups, charts) to the user's phone through Agents Away for them to approve, reject or comment on, and get their answer back. Use when the user asks to review/approve something on their phone, says they're away from the PC, or wants visual sign-off before you continue; also `agents-away notify` for a plain heads-up push.
+description: Send images, short videos (screenshots, renders, model previews, UI mockups, charts) or any other file (a build, zip, apk, binary…) to the user's phone through Agents Away for them to approve, reject or comment on, and get their answer back. Use when the user asks to review/approve something on their phone, says they're away from the PC, or wants visual sign-off before you continue; also `agents-away notify` for a plain heads-up push.
 ---
 
 # Phone review via Agents Away
 
 Agents Away is the user's self-hosted phone companion (CLI `agents-away`, server runs as the `agents-away` systemd user service). It
-pushes a notification with the image to the user's phone; they answer with **Approve**, **Request
+pushes a notification to the user's phone; they answer with **Approve**, **Request
 changes** (with a comment) or **Reject**.
 
 ## Send something for review
@@ -15,7 +15,11 @@ changes** (with a comment) or **Reject**.
 agents-away review -t "Short title" -m "What to check / the question" path/to/a.png [more files…]
 ```
 
-- Files: png, jpg, webp, gif, avif, svg, mp4, webm. Send several related files in one review.
+- Files: any format. Images, videos and audio (png, jpg, webp, gif, avif, svg, mp4, webm, mp3…) preview on the phone;
+  everything else (zip, apk, binaries, PDFs, models…) shows up as a downloadable file with its original
+  name, so it can be sent for review/install just like an image. Text-like files (`.md`, `.html`, `.txt`,
+  `.log`) also get a **View** button next to Download: markdown renders, HTML renders in a sandboxed frame
+  (scripts don't run), plain text shows as-is. Send several related files in one review.
 - Make the title and message specific: say what changed and what decision you need
   ("Marine rifle v3 — is the barrel length right now?"), not "please review".
 - By default the command **blocks up to 540 s** waiting for the answer and prints

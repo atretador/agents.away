@@ -313,7 +313,14 @@ class MainActivity : ComponentActivity() {
             if (!path.startsWith("/") || path.startsWith("//")) return@onUi
             val origin = p.addresses.firstOrNull { view.url?.startsWith("$it/") == true || view.url == it } ?: return@onUi
             thread {
-                val ok = runCatching { Downloads.save(this@MainActivity, p, origin + path, name) }.isSuccess
+                val ok = runCatching {
+                    Downloads.save(this@MainActivity, p, origin + path, name) { pct ->
+                        // The page shows the percent on its busy download button.
+                        runOnUiThread {
+                            if (webViews[profileId] === view) view.evaluateJavascript("dispatchEvent(new CustomEvent('away-download-progress',{detail:{path:${JSONObject.quote(path)},pct:$pct}}))", null)
+                        }
+                    }
+                }.isSuccess
                 runOnUiThread {
                     Toast.makeText(this@MainActivity, getString(if (ok) R.string.download_saved else R.string.download_failed), Toast.LENGTH_SHORT).show()
                     // Frees the page's busy download button (the view may be gone by now).

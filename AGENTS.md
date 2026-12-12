@@ -110,9 +110,11 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
 - **Reviews:** `agents-away review` long-polls `/review/:id/wait`. If it times out, the answer is later
   bracketed-pasted into the session as `[Phone review of "…" (id …)] …` (OpenCode: posted as a message;
   the CLI finds the session from `CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`).
-- **Skill:** `agents-away skill install|uninstall|status [--claude|--opencode]` copies
+- **Skill:** `agents-away skill install|uninstall|status [--claude|--opencode|--pi]` copies
   `skills/agents-away-review` to `~/.claude/skills`; OpenCode loads that folder too, so it only gets its
-  own copy (`~/.config/opencode/skills`) when it can't see the Claude one.
+  own copy (`~/.config/opencode/skills`) when it can't see the Claude one. pi loads only
+  `~/.pi/agent/skills` (and a project's `.pi/skills`), not the Claude folder, so it always gets its own
+  copy there (`--pi`, respecting `PI_CODING_AGENT_DIR`).
 - **pi** (`kind: "pi"`): a terminal TUI like Claude Code, so it's matched to a tmux pane by tty and driven with
   the same `sendText`/`sendKeys`. pi writes no per-process file, so the extension keeps
   `CFG_DIR/pi/<pid>.json` (`{pid, sessionId, file, cwd, name, status busy|idle, model, context}`) up to date

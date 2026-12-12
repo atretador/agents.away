@@ -425,7 +425,7 @@ function reviewCard(r) {
     : r.decision === "approved" ? `<span class="chip ok">${tr("Approved")}</span>`
     : r.decision === "rejected" ? `<span class="chip bad">${tr("Rejected")}</span>` : `<span class="chip wait">${tr("Changes")}</span>`;
   return `<a class="card r-card" href="#/review/${encodeURIComponent(r.id)}">
-    <div class="thumb" ${img ? `style="background-image:url('${sized(img.url, 360)}')"` : ""}>${img ? "" : icon("image")}</div>
+    <div class="thumb" ${img ? `style="background-image:url('${sized(img.url, 360)}')"` : ""}>${img ? "" : icon(r.media.length ? "file" : "image")}</div>
     <div><div class="t">${esc(r.title)}</div>${r.message ? `<div class="m">${esc(r.message)}</div>` : ""}
     <div class="meta">${chip}<span>${r.media.length > 1 ? trn(r.media.length, "{n} file", "{n} files") + " · " : ""}${ago(r.createdAt)}</span></div></div>
   </a>`;
@@ -467,7 +467,7 @@ async function renderHome() {
   app.querySelectorAll("[data-kf]").forEach((b) => (b.onclick = () => { prefs.homeFilter = b.dataset.kf; savePrefs(); renderHome(); }));
   $("#clear-reviewed")?.addEventListener("click", async () => {
     const n = S.reviews.filter((r) => r.status !== "pending").length;
-    if (!(await ask(tr("Clear review history?"), trn(n, "Deletes {n} reviewed item and its images. Reviews still waiting for you are kept.", "Deletes {n} reviewed items and their images. Reviews still waiting for you are kept."), tr("Clear"), true))) return;
+    if (!(await ask(tr("Clear review history?"), trn(n, "Deletes {n} reviewed item and its files. Reviews still waiting for you are kept.", "Deletes {n} reviewed items and their files. Reviews still waiting for you are kept."), tr("Clear"), true))) return;
     try {
       const j = await api("/api/reviews/clear", {});
       S.reviews = S.reviews.filter((r) => r.status === "pending");
@@ -1748,6 +1748,21 @@ async function renderReview(id) {
   let r = S.reviews.find((x) => x.id === id);
   if (!r) { try { r = await api(`/api/review/${id}`); } catch { app.innerHTML = `<header class="bar"><button class="icon-btn" id="rv-back">${icon("back")}</button><div class="grow bar-title">${tr("Review not found")}</div></header>`; $("#rv-back").onclick = () => nav("#/"); return; } }
   const draft = $("#rcomment")?.value ?? "";
+  // Images/videos/audio preview in the gallery; every other file is a download-only row below it.
+  const previewable = (m) => m.type.startsWith("image/") || m.type.startsWith("video/") || m.type.startsWith("audio/");
+  const previews = r.media.filter(previewable), downloads = r.media.filter((m) => !previewable(m));
+  // Text-like files also get a View button: markdown renders, HTML renders sandboxed, plain text as-is.
+  const viewKind = (m) => {
+    const name = (m.orig ?? m.name).toLowerCase(), ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "";
+    if (["md", "markdown"].includes(ext) || m.type === "text/markdown") return "md";
+    if (["html", "htm"].includes(ext) || m.type === "text/html") return "html";
+    if (["txt", "text", "log"].includes(ext) || m.type === "text/plain") return "txt";
+    return null;
+  };
+  const fileMeta = (m) => {
+    const name = m.orig ?? m.name, dot = name.lastIndexOf("."), ext = dot > 0 ? name.slice(dot + 1).toUpperCase() : "";
+    return [ext, m.size ? fmtSize(m.size) : m.type].filter(Boolean).join(" · ");
+  };
   app.innerHTML = `
     <header class="bar">
       <button class="icon-btn" id="back" aria-label="${tr("Back")}">${icon("back")}</button>
@@ -1758,7 +1773,8 @@ async function renderReview(id) {
       <h1>${esc(r.title)}</h1>
       ${r.session?.cwd ? `<div class="from"><span class="chip">${esc(r.session.cwd.split("/").pop())}</span></div>` : ""}
       ${r.message ? `<div class="msg">${esc(r.message)}</div>` : ""}
-      <div class="gallery ${r.media.length === 1 ? "single" : ""}">${r.media.map((m, i) => `<figure>${m.type.startsWith("video/") ? `<video src="${m.url}" controls playsinline loop></video>` : `<img src="${sized(m.url, 1600)}" data-full="${m.url}" alt="" loading="${i ? "lazy" : "eager"}" decoding="async">`}<figcaption>${r.media.length > 1 ? `<span>${i + 1} / ${r.media.length}</span>` : ""}<button class="btn ghost dl" data-dl="${m.url}">${icon("download")} ${tr("Download")}</button></figcaption></figure>`).join("")}</div>
+      ${previews.length ? `<div class="gallery ${previews.length === 1 ? "single" : ""}">${previews.map((m, i) => `<figure>${m.type.startsWith("video/") ? `<video src="${m.url}" controls playsinline loop></video>` : m.type.startsWith("audio/") ? `<audio src="${m.url}" controls></audio>` : `<img src="${sized(m.url, 1600)}" data-full="${m.url}" alt="" loading="${i ? "lazy" : "eager"}" decoding="async">`}<figcaption>${previews.length > 1 ? `<span>${i + 1} / ${previews.length}</span>` : ""}<button class="btn ghost dl" data-dl="${m.url}" data-name="${esc(m.orig ?? m.name)}" data-size="${m.size ?? ""}">${icon("download")} <span class="dl-t">${tr("Download")}</span></button></figcaption></figure>`).join("")}</div>` : ""}
+      ${downloads.length ? `<div class="r-files">${downloads.map((m) => { const kind = viewKind(m); return `<div class="r-file"><button class="r-main" data-dl="${m.url}" data-name="${esc(m.orig ?? m.name)}" data-size="${m.size ?? ""}">${icon("file")}<span class="fi"><span class="fn">${esc(m.orig ?? m.name)}</span><span class="fm muted">${esc(fileMeta(m))}</span></span><span class="dl">${icon("download")}<span class="dl-t">${tr("Download")}</span></span></button>${kind ? `<button class="btn ghost small rv-view" data-view data-kind="${kind}" data-url="${m.url}" data-name="${esc(m.orig ?? m.name)}" data-size="${m.size ?? ""}">${icon("eye")} ${tr("View")}</button>` : ""}</div>`; }).join("")}</div>` : ""}
       ${r.status === "pending" ? `
       <div class="answer">
         <textarea id="rcomment" placeholder="${tr("Comment (optional for approve)…")}">${esc(draft)}</textarea>
@@ -1778,7 +1794,7 @@ async function renderReview(id) {
     </main>`;
   $("#back").onclick = () => (history.length > 1 ? history.back() : (nav("#/")));
   $("#del").onclick = async () => {
-    if (!(await ask(tr("Delete this review?"), tr("It's removed for good, images included."), tr("Delete"), true))) return;
+    if (!(await ask(tr("Delete this review?"), tr("It's removed for good, files included."), tr("Delete"), true))) return;
     try { await api(`/api/review/${id}`, undefined, "DELETE"); S.reviews = S.reviews.filter((x) => x.id !== id); toast(tr("Deleted")); nav("#/"); }
     catch (e) { toast(e.message, true); }
   };
@@ -1786,7 +1802,8 @@ async function renderReview(id) {
     try { await api(`/api/review/${id}/dismiss`, {}); toast(tr("Dismissed")); await loadState(); }
     catch (e) { toast(e.message, true); }
   });
-  app.querySelectorAll("[data-dl]").forEach((b) => (b.onclick = () => downloadMedia(b.dataset.dl)));
+  app.querySelectorAll("[data-dl]").forEach((b) => (b.onclick = () => downloadMedia(b.dataset.dl, b.dataset.name || undefined, Number(b.dataset.size) || undefined)));
+  app.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => viewReviewFile(b.dataset.url, b.dataset.name, b.dataset.kind, Number(b.dataset.size) || 0)));
   markDownloads();
   const gallery = [...app.querySelectorAll("img[data-full]")].map((x) => x.dataset.full);
   app.querySelectorAll("img[data-full]").forEach((img) => (img.onclick = () => lightbox(img.dataset.full, gallery)));
@@ -1813,20 +1830,49 @@ function mediaName(url) {
 
 /** Downloads in progress (URL path → fallback timer): their buttons stay busy, and more taps don't queue copies. */
 const DOWNLOADS = new Map();
+/** Percent done per in-progress download (absent = size unknown, the button just says Downloading…). */
+const DL_PROGRESS = new Map();
 const dlKey = (url) => { const u = new URL(url, location.href); return u.protocol === "data:" ? u.href : u.pathname + u.search; };
+function setDlProgress(key, pct) {
+  if (pct == null) DL_PROGRESS.delete(key); else DL_PROGRESS.set(key, pct);
+  markDownloads();
+}
 function markDownloads() {
   document.querySelectorAll("[data-dl]").forEach((b) => {
-    const busy = DOWNLOADS.has(dlKey(b.dataset.dl));
+    const key = dlKey(b.dataset.dl), busy = DOWNLOADS.has(key);
     b.classList.toggle("busy", busy); b.setAttribute("aria-busy", String(busy));
+    const pct = DL_PROGRESS.get(key), label = pct == null ? tr("Downloading…") : pct + "%";
+    const dl = b.querySelector(".dl-t");
+    if (dl) dl.textContent = busy ? label : tr("Download");
+    else if (busy && b.classList.contains("file")) { const span = b.querySelector("span"); if (span) { b.dataset.dlLabel ??= span.textContent; span.textContent = pct == null ? label : `${b.dataset.dlLabel} · ${pct}%`; } }
+    else if (b.dataset.dlLabel) { const span = b.querySelector("span"); if (span) span.textContent = b.dataset.dlLabel; delete b.dataset.dlLabel; }
   });
 }
-function endDownload(key) { clearTimeout(DOWNLOADS.get(key)); DOWNLOADS.delete(key); markDownloads(); }
+function endDownload(key) { clearTimeout(DOWNLOADS.get(key)); DOWNLOADS.delete(key); DL_PROGRESS.delete(key); markDownloads(); }
 // The Android app reports when its native download ends (it shows the result itself).
 addEventListener("away-download", (e) => endDownload(e.detail?.path));
+// …and its progress while it runs: each report also pushes the fallback timer out, so a long
+// download doesn't free its button mid-flight (apps older than this just use the timer).
+addEventListener("away-download-progress", (e) => {
+  const { path, pct } = e.detail ?? {};
+  if (!path || !DOWNLOADS.has(path)) return;
+  clearTimeout(DOWNLOADS.get(path));
+  DOWNLOADS.set(path, setTimeout(() => endDownload(path), 20_000));
+  if (pct >= 0 && DL_PROGRESS.get(path) !== pct) { DL_PROGRESS.set(path, pct); markDownloads(); }
+});
+
+/** "1.2 MB" for a file row ("" when the size is unknown). */
+function fmtSize(n) {
+  if (!n) return "";
+  const units = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return `${i ? n.toFixed(1).replace(/\.0$/, "") : Math.round(n)} ${units[i]}`;
+}
 
 /** Save the original file on the phone. The Android app's WebView can't download by itself, so it does it natively. */
-async function downloadMedia(url) {
-  const u = new URL(url, location.href), name = mediaName(url), key = dlKey(url);
+async function downloadMedia(url, nameOverride, size) {
+  const u = new URL(url, location.href), name = nameOverride || mediaName(url), key = dlKey(url);
   if (u.protocol !== "data:" && u.origin !== location.origin) return void window.open(u.href, "_blank", "noopener"); // another site's image
   if (window.AwayNative && (u.protocol === "data:" || typeof window.AwayNative.download !== "function")) return toast(tr("Update the Android app to download files"), true);
   if (DOWNLOADS.has(key)) return toast(tr("Already downloading…"));
@@ -1834,10 +1880,32 @@ async function downloadMedia(url) {
   DOWNLOADS.set(key, window.AwayNative ? setTimeout(() => endDownload(key), 20_000) : 0);
   markDownloads(); vibrate(10); toast(tr("Downloading…"));
   if (window.AwayNative) return void window.AwayNative.download(key, name);
-  try { // fetched here rather than by a plain link, so the page knows when the file has arrived
+  if (size > 25_000_000) {
+    // Too big to hold as a blob in memory: let the browser's own downloader stream it (no "Downloaded" toast).
+    const a = document.createElement("a");
+    a.href = u.href; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => endDownload(key), 3000);
+    return;
+  }
+  try { // fetched here rather than by a plain link, so the page knows when the file has arrived (and how far it got)
     const r = await fetch(u.href);
     if (!r.ok) throw new Error("HTTP " + r.status);
-    const href = URL.createObjectURL(await r.blob());
+    let blob;
+    if (r.body?.getReader) {
+      const total = Number(r.headers.get("content-length")) || size || 0;
+      const reader = r.body.getReader(), chunks = [];
+      let got = 0, lastPct = -1;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value); got += value.length;
+        if (total) { const pct = Math.min(100, Math.floor((got / total) * 100)); if (pct !== lastPct) { lastPct = pct; setDlProgress(key, pct); } }
+      }
+      blob = new Blob(chunks, { type: r.headers.get("content-type") ?? "" });
+    } else blob = await r.blob();
+    setDlProgress(key, 100);
+    const href = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = href; a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
@@ -1845,6 +1913,33 @@ async function downloadMedia(url) {
     toast(tr("Downloaded"));
   } catch { toast(tr("Couldn't download the file"), true); }
   endDownload(key);
+}
+
+/** View a text-like review file in place: markdown rendered (sanitized, like chat), plain text as-is,
+ *  HTML in a sandboxed frame (the server also sends it with a sandbox CSP, so no scripts either way). */
+async function viewReviewFile(url, name, kind, size) {
+  if (kind === "html") {
+    const hv = document.createElement("div");
+    hv.className = "htmlview";
+    hv.innerHTML = `<div class="hv-bar"><button class="icon-btn hv-x" aria-label="${tr("Close")}">${icon("x")}</button><span class="hv-title">${esc(name)}</span></div><iframe sandbox title="${esc(name)}" src="${esc(url)}${url.includes("?") ? "&" : "?"}view=1"></iframe>`;
+    document.body.appendChild(hv);
+    lockScroll();
+    hv.querySelector(".hv-x").onclick = () => { hv.remove(); unlockScroll(); };
+    return;
+  }
+  const { el } = sheet(`<h3 class="fv-title">${esc(name)}</h3><div class="fv-body msg-text muted">${tr("Loading…")}</div>`);
+  const fail = (msg) => { const b = el.querySelector(".fv-body"); if (b) { b.classList.remove("muted"); b.textContent = msg; } };
+  if (size > 5_000_000) return fail(tr("Too large to preview — download it instead."));
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const text = await r.text();
+    const body = el.querySelector(".fv-body");
+    if (!body) return; // sheet closed while loading
+    body.classList.remove("muted");
+    if (kind === "md") body.innerHTML = md(text);
+    else { const pre = document.createElement("pre"); pre.className = "fv-text"; pre.textContent = text; body.replaceWith(pre); }
+  } catch { fail(tr("Couldn't load the file")); }
 }
 
 /** Full-screen view: a sharp 1600px WebP first, the untouched original one tap away.
