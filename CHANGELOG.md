@@ -3,7 +3,7 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
-## Unreleased
+## 0.3.6 — 2026-12-12
 
 - The Android app can now update itself from the PC it's paired with: ⚙ → Android app shows the installed
   version next to the APK this PC hosts and, when that one is newer, offers the download (saved to
