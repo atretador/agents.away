@@ -3,6 +3,19 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## 0.3.5 — 2026-12-12
+
+- Reviews accept any file format: `agents-away review` is no longer limited to images and videos. Images,
+  videos and audio preview as before; everything else (a zip, an APK, a binary, a PDF…) arrives as a
+  downloadable item with its original file name.
+- Text-like review files (markdown, HTML, plain text, logs) get a **View** button next to Download:
+  markdown renders readably, HTML renders in a sandboxed frame (its scripts don't run), and plain text
+  shows as-is.
+- Downloads show progress: the button counts up the percent while a file is on its way, in the browser
+  and in the Android app (install this version's app to get it there).
+- `agents-away skill` can install the review skill for pi too (`--pi`, into `~/.pi/agent/skills`), which
+  is where pi loads its skills from.
+
 ## 0.3.4 — 2026-12-10
 
 - pi: context size, model and thinking level now show for sessions the extension does not cover (headless
