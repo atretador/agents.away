@@ -46,6 +46,7 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
 | `src/auth.ts` | Phone sign-in: one-time pairing codes (10 min), per-device sessions with sliding expiry (`settings.signInDays`), device list / sign-out |
 | `src/push.ts` | Web Push subscriptions and sending |
 | `src/updates.ts` | Opt-in release check (`settings.updateCheck`, `agents-away updates`): GitHub latest release once a day, state in `DATA_DIR/update.json`, one push per newer version |
+| `src/apk.ts` | The hosted Android APK (`DATA_DIR/android/agents-away.apk`, else `prebuilt/`): version/sha256/size from its `agents-away.json`; served on the onboarding listener and, after sign-in, on the HTTPS app; reported as `apk` in `/api/state` so ⚙ can offer an update |
 | `src/pi.ts` | pi support: live sessions from the extension's pid files (`CFG_DIR/pi/<pid>.json`), transcript lookup/parsing (`parsePiOne`, called from `parseLines`), titles, recent sessions |
 | `pi/agents-away.ts` | The pi extension (installed to `~/.pi/agent/extensions/` by `agents-away hooks install`): writes the pid file, sends UserPromptSubmit/Stop hook events |
 | `src/config.ts` | Paths, ports, config/secrets, settings defaults |
@@ -168,7 +169,8 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
   re-set on every switch because WebView cookies ignore the port), `NotifyService.kt` (foreground
   service, one OkHttp WebSocket per PC sending `{type: "listen"}`), `Notifier.kt`, `Receivers.kt`
   (notification actions call the same endpoints as `sw.js`). The web app detects it with
-  `window.AwayNative` (`openProfiles`, `openNotificationSettings`, `serverInfo`, `themeColor`,
+  `window.AwayNative` (`openProfiles`, `appVersion` (this app's version, for the ⚙ APK update check;
+  older builds carry it only in the User-Agent), `openNotificationSettings`, `serverInfo`, `themeColor`,
   `download` (saves a PC file to Downloads, `Downloads.kt`); checked
   against the WebView's current origin) and then skips the service worker and Web Push. Server side:
   `listen` makes `pushAll` (via `setPushTap`) send `{type: "notify", …payload}` to that socket, and on
@@ -188,7 +190,9 @@ push a `vX.Y.Z` tag. The `release` job in `.github/workflows/android.yml` waits 
 then signs the APK and publishes the release with `tools/package.sh`'s downloads (server-min, server-full
 with the APK in `prebuilt/`, the APK, `SHA256SUMS`) and that changelog section as notes. Keep third-party
 actions pinned to commit SHAs. The server serves `DATA_DIR/android/agents-away.apk` (built locally with
-`agents-away apk build`) or else `prebuilt/agents-away.apk`.
+`agents-away apk build`) or else `prebuilt/agents-away.apk` — on the onboarding listener, and after
+sign-in on the HTTPS app (`/agents-away.apk`) so an installed app can download its own update from ⚙
+when the hosted APK is newer than `BuildConfig.VERSION_NAME`.
 
 ## Developing
 

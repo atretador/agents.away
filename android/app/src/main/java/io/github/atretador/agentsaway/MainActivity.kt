@@ -300,6 +300,10 @@ class MainActivity : ComponentActivity() {
             if (p.owns(view.url)) block(p)
         }
         @JavascriptInterface fun openProfiles() = onUi { showSwitcher() }
+        /** This app's version (without the "-debug" suffix of debug builds), so the web app can tell
+         *  whether the APK the PC hosts is newer. Older builds don't have it; the page reads the
+         *  User-Agent then, which carries the same version. */
+        @JavascriptInterface fun appVersion(): String = BuildConfig.VERSION_NAME.removeSuffix("-debug")
         @JavascriptInterface fun openNotificationSettings() = onUi {
             startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }

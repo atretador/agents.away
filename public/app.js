@@ -103,6 +103,30 @@ const KINDS = ["claude", "opencode", "pi"];
 const kindOf = (s) => (KINDS.includes(s?.kind) ? s.kind : "claude");
 /** Which coding agent a session belongs to: shown on every card and in the session header. */
 const agentBadge = (kind, extra = "") => `<span class="chip agent k-${kind}">${agentName(kind)}${extra ? " · " + esc(extra) : ""}</span>`;
+/** "1.2.3" vs "1.2.3": -1/0/1, same rules as the server's check (src/updates.ts). A pre-release is older. */
+function cmpVer(a, b) {
+  const parse = (v) => {
+    const [core, pre = ""] = String(v ?? "").trim().replace(/^v/i, "").split("-", 2);
+    return { nums: core.split(".").map((x) => parseInt(x, 10) || 0), pre };
+  };
+  const x = parse(a), y = parse(b);
+  for (let i = 0; i < Math.max(x.nums.length, y.nums.length); i++) {
+    const d = (x.nums[i] ?? 0) - (y.nums[i] ?? 0);
+    if (d) return Math.sign(d);
+  }
+  if (x.pre === y.pre) return 0;
+  if (!x.pre) return 1;
+  if (!y.pre) return -1;
+  return x.pre < y.pre ? -1 : 1;
+}
+/** The installed Android app's version, or null outside it. The bridge answers directly in newer
+ *  builds; older ones only carry it in the User-Agent ("… AgentsAwayApp/<version>"), so read that. */
+function nativeAppVersion() {
+  let v = null;
+  try { v = typeof NATIVE?.appVersion === "function" ? NATIVE.appVersion() : null; } catch {}
+  if (!v) v = navigator.userAgent.match(/AgentsAwayApp\/([0-9][^\s]*)/)?.[1];
+  return v ? String(v).replace(/-debug$/, "") : null;
+}
 I.download = '<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/>';
 I.swap = '<path d="M7 7h11l-3-3M17 17H6l3 3"/>';
 /** Ask the server for a resized WebP (360 thumbs, 800 chat/notification, 1600 full view). */
@@ -262,7 +286,7 @@ function onMsg(m) {
 async function loadState() {
   try {
     const j = await api("/api/state");
-    Object.assign(S, { sessions: j.sessions, reviews: j.reviews, settings: j.settings, push: j.push, host: j.host, profile: j.profile, version: j.version, update: j.update ?? null });
+    Object.assign(S, { sessions: j.sessions, reviews: j.reviews, settings: j.settings, push: j.push, host: j.host, profile: j.profile, version: j.version, update: j.update ?? null, apk: j.apk ?? null });
     try { NATIVE?.serverInfo(JSON.stringify({ profile: j.profile, version: j.version })); } catch {}
     if (S.view?.kind === "home") renderHome();
     if (S.view?.kind === "review") renderReview(S.view.id);
@@ -2378,6 +2402,25 @@ function themeAccent(key) {
 async function openSettings() {
   const ps = await pushStatus();
   const st = S.settings;
+  // The Android APK this PC hosts vs the app on this phone: offer the download when the PC's is newer.
+  const apk = S.apk ?? null, appVer = NATIVE ? nativeAppVersion() : null;
+  const apkNewer = !!(apk?.version && appVer && cmpVer(apk.version, appVer) > 0);
+  const apkName = apk ? `agents-away-${String(apk.version || "app").replace(/[^\w.-]/g, "")}.apk` : "";
+  const apkSize = apk?.size ? ` · ${fmtSize(apk.size)}` : "";
+  const apkStatus = !apk
+    ? (appVer ? tr("Android app {version} · this PC hosts no Android app", { version: esc(appVer) }) : tr("This PC hosts no Android app"))
+    : !appVer
+      ? tr("This PC hosts Android app {version}{size}", { version: esc(apk.version || "?"), size: esc(apkSize) })
+      : !apk.version
+        ? tr("Android app {version} · this PC hosts an Android app of unknown version", { version: esc(appVer) })
+        : apkNewer
+          ? `${tr("This PC hosts Android app {hosted} — you have {installed}.", { hosted: esc(apk.version), installed: esc(appVer) })}${esc(apkSize)} ${tr("Downloading saves it to Downloads; open the file to install. Your profiles and sign-ins stay.")}`
+          : cmpVer(apk.version, appVer) === 0
+            ? tr("Android app {version} · this PC hosts the same version", { version: esc(appVer) })
+            : tr("Android app {installed} · newer than the one this PC hosts ({hosted})", { installed: esc(appVer), hosted: esc(apk.version) });
+  const apkBlock = !apk && !appVer ? "" : `<div class="field"><label>${tr("Android app")}</label>
+      ${apk && (!appVer || !apk.version || apkNewer) ? `<button class="btn block" id="apk-update">${icon("download")} ${apk.version ? (NATIVE ? tr("Android app {version} is available", { version: esc(apk.version) }) : tr("Download Android app {version}", { version: esc(apk.version) })) : tr("Download the Android app")}</button>` : ""}
+      <div class="d muted" style="font-size:12.5px;margin-top:6px">${apkStatus}</div></div>`;
   const { el } = sheet(`<h3>${tr("Settings")}</h3>
     ${ps === "native" ? `<div class="toggle-row"><div class="grow"><div>${tr("Notifications on this phone")}</div><div class="d">${tr("Delivered by the Agents Away app over its own connection to this PC.")}</div></div>
       <button class="btn small" id="p-native">${tr("App settings")}</button></div>`
@@ -2392,6 +2435,7 @@ async function openSettings() {
     <div class="field"><label>${tr("Name")}</label>
       <div style="display:flex;gap:8px"><input id="pcname" style="flex:1;font-family:var(--font)" maxlength="40" placeholder="${esc(S.host)}" value="${esc(st.profileName || "")}"><button class="btn" id="pcname-save">${tr("Save")}</button></div>
       <div class="d muted" style="font-size:12.5px;margin-top:6px">${tr("Shown in the Agents Away Android app, where you can switch between PCs.")}</div></div>
+    ${apkBlock}
     <h3 style="margin-top:26px">${tr("Appearance")}</h3>
     <div class="set-label">${tr("Language")}</div>
     <div class="seg-row" id="langs">${LANGS.map(([k, l]) => `<button data-lang="${k}" class="${langPref() === k ? "on" : ""}">${k === "auto" ? tr("Auto") : l}</button>`).join("")}</div>
@@ -2441,6 +2485,7 @@ async function openSettings() {
   }));
   el.querySelector("#p-on")?.addEventListener("change", (e) => (e.target.checked ? enablePush() : disablePush()));
   el.querySelector("#p-native")?.addEventListener("click", () => NATIVE?.openNotificationSettings());
+  el.querySelector("#apk-update")?.addEventListener("click", () => downloadMedia("/agents-away.apk", apkName, apk?.size));
   el.querySelector("#pcname-save").onclick = async () => {
     try {
       const j = await api("/api/settings", { profileName: el.querySelector("#pcname").value });

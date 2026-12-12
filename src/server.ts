@@ -26,6 +26,7 @@ import { serveImage, serveDownload, variant, prewarm } from "./images";
 import * as OC from "./opencode";
 import * as Auth from "./auth";
 import { startUpdateChecks, newerRelease, loadState as updateState, REPO } from "./updates";
+import { hostedApk, publicApk, apkFileName } from "./apk";
 import { getCompactWindow, setCompactWindow } from "./compact";
 import { contextUsage, agentCounts, listAgents, agentTranscript, agentChat, waitingOn, type Context, type Wait } from "./subagents";
 
@@ -676,6 +677,16 @@ async function serveStatic(path: string) {
 
 const PUBLIC_PATHS = new Set(["/sw.js", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/maskable-512.png", "/icons/badge.png", "/icons/icon.svg", "/app.css", "/fonts.css", "/page-i18n.js"]);
 
+/** The Android APK this PC hosts, for download: unauthenticated on the onboarding listener
+ *  (first install) and behind the phone's sign-in here (an update from inside the app). */
+function serveApk(): Response {
+  const a = hostedApk(DATA_DIR, ROOT);
+  if (!a) return new Response("No Android app has been built on this PC (agents-away apk build).", { status: 404 });
+  return new Response(Bun.file(a.file), {
+    headers: { "content-type": "application/vnd.android.package-archive", "content-disposition": `attachment; filename="${apkFileName(a.version)}"`, "cache-control": "no-cache" },
+  });
+}
+
 function requireSession(id: string) {
   const s = sessions.get(id);
   if (!s) throw new HttpError(404, "Session not found (it may have ended)");
@@ -717,6 +728,9 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
       version: VERSION,
       // Only when the owner turned the check on: a newer release, shown in ⚙.
       update: config.settings.updateCheck ? newerRelease() : null,
+      // The Android APK this PC hosts (built here or shipped prebuilt), if any: ⚙ compares it
+      // against the installed app's version and offers the download when this one is newer.
+      apk: publicApk(hostedApk(DATA_DIR, ROOT)),
     });
   }
   if (p === "/api/recent") {
@@ -1200,6 +1214,7 @@ Bun.serve<WsData>({
         if (p.startsWith("/api") || p === "/ws") return err("not paired", 401);
         return (await serveStatic("/unpaired.html"))!;
       }
+      if (p === "/agents-away.apk") return serveApk();
       if (p === "/ws") {
         if (!sameOrigin(req)) return err("bad origin", 403);
         // Connecting renews the sign-in cookie.
@@ -1379,22 +1394,15 @@ Bun.serve({
       });
     }
     if (url.pathname === "/page-i18n.js") return (await serveStatic("/page-i18n.js"))!;
-    // The Android app, when one was built on this PC (agents-away apk build).
-    // An APK built on this PC (agents-away apk build) wins over the one shipped in a server-full package.
-    const apkDir = existsSync(join(DATA_DIR, "android", "agents-away.apk")) ? join(DATA_DIR, "android") : join(ROOT, "prebuilt");
-    const apk = join(apkDir, "agents-away.apk");
-    const apkInfo = readJson<{ version?: string; sha256?: string } | null>(join(apkDir, "agents-away.json"), null);
-    const hasApk = !!apkInfo?.sha256 && existsSync(apk);
-    if (url.pathname === "/agents-away.apk") {
-      if (!hasApk) return new Response("No Android app has been built on this PC (agents-away apk build).", { status: 404 });
-      return new Response(Bun.file(apk), { headers: { "content-type": "application/vnd.android.package-archive", "content-disposition": `attachment; filename="agents-away-${String(apkInfo!.version ?? "app").replace(/[^\w.-]/g, "")}.apk"`, "cache-control": "no-cache" } });
-    }
+    // The Android app, when one was built on this PC (agents-away apk build) or shipped prebuilt.
+    const apkInfo = hostedApk(DATA_DIR, ROOT);
+    if (url.pathname === "/agents-away.apk") return serveApk();
     // Two paths when there is an app: preselect it on Android, the web app elsewhere; open this phone's steps.
     const ua = req.headers.get("user-agent") ?? "";
     const android = /Android/i.test(ua), ios = /iPhone|iPad|iPod/i.test(ua);
-    const size = hasApk ? `${(Bun.file(apk).size / 1e6).toFixed(1)} MB` : "";
+    const size = apkInfo ? `${(apkInfo.size / 1e6).toFixed(1)} MB` : "";
     const html = (await Bun.file(join(PUBLIC, "onboard.html")).text())
-      .replace(/<!--APK-->([\s\S]*?)<!--\/APK-->/g, (_, block) => (hasApk ? block : ""))
+      .replace(/<!--APK-->([\s\S]*?)<!--\/APK-->/g, (_, block) => (apkInfo ? block : ""))
       .replaceAll("{{HTTPS}}", `https://${url.hostname}:${PORTS.https}/`)
       .replaceAll("{{APK_SHA}}", apkInfo?.sha256 ?? "").replaceAll("{{APK_SIZE}}", size)
       .replaceAll("{{APK_VERSION}}", String(apkInfo?.version ?? "").replace(/[^\w.-]/g, ""))

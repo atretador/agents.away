@@ -5,11 +5,13 @@
 //
 // Read-only: actions (sending, approving, …) just answer { ok: true }.
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import sharp from "sharp";
 
 const ROOT = join(import.meta.dir, "../..");
 const PUBLIC = join(ROOT, "public");
 const PORT = Number(process.env.DEMO_PORT ?? 7450);
+const demoVersion: string = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 const VENDOR: Record<string, string> = {
   "ansi_up.js": join(ROOT, "node_modules/ansi_up/ansi_up.js"),
   "marked.js": join(ROOT, "node_modules/marked/lib/marked.esm.js"),
@@ -320,7 +322,8 @@ const json = (d: unknown) => Response.json(d, { headers: { "cache-control": "no-
 const state = () => ({
   sessions, reviews,
   settings: { quietWhenActive: true, activeWindowSec: 90, notifyOnStop: true, notifyOnAttention: true, signInDays: 30 },
-  push: { publicKey: "demo", subscribers: 1 }, host: "workstation",
+  push: { publicKey: "demo", subscribers: 1 }, host: "workstation", version: demoVersion, profile: "workstation",
+  apk: { version: demoVersion, sha256: "demo", size: apkBytes.length },
 });
 
 Bun.serve({
@@ -368,6 +371,7 @@ Bun.serve({
       const types: Record<string, string> = { ".apk": "application/vnd.android.package-archive", ".md": "text/markdown", ".html": "text/html", ".txt": "text/plain" };
       return new Response(images[m[1]], { headers: { "content-type": types[ext] ?? "image/png", ...(ext === ".apk" ? { "content-disposition": 'attachment; filename="app-debug.apk"' } : {}), "cache-control": "max-age=3600" } });
     }
+    if (p === "/agents-away.apk") return new Response(apkBytes, { headers: { "content-type": "application/vnd.android.package-archive", "content-disposition": `attachment; filename="agents-away-${demoVersion}.apk"` } });
     if (p.startsWith("/api/")) return json({ ok: true });
     if (p.startsWith("/vendor/") && VENDOR[p.slice(8)]) return new Response(Bun.file(VENDOR[p.slice(8)]), { headers: { "content-type": "text/javascript" } });
     const file = Bun.file(join(PUBLIC, p === "/" ? "/index.html" : p));
