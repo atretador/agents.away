@@ -3,6 +3,15 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## 0.3.8 — 2026-12-12
+
+- Every chat message now has a small copy button at its foot — yours, the agent's replies, slash commands
+  and queued messages. It copies the message text (for replies, the original markdown), so there's no more
+  long-press selecting on the phone.
+- Fix: “Archive session…” in a session's ⋮ menu did nothing — the confirmation sheet closed itself at
+  once (the same bug hit “End session…”). Both work from the menu now, archive included its Undo toast;
+  sliding a session card on the home list was unaffected.
+
 ## 0.3.7 — 2026-12-12
 
 - Questions from Claude Code 2.1.346, which draws them differently, show as question cards again, with

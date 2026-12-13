@@ -223,6 +223,13 @@ button.card { width: 100%; text-align: left; }
   padding: 9px 13px; border-radius: 18px 18px 6px 18px; white-space: pre-wrap; word-break: break-word; font-size: 15px;
 }
 .msg-cmd { align-self: flex-end; font-family: var(--mono); font-size: 13px; color: var(--ink-2); background: var(--bg-2); padding: 5px 10px; border-radius: 10px; }
+/* copy button at the foot of a chat bubble: right-aligned on your own bubbles, left on replies */
+.msg-copy { display: flex; align-items: center; justify-content: center; width: 32px; height: 28px; margin-top: 4px; margin-left: auto; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--ink-3); }
+.msg-copy:active { background: var(--bg-2); color: var(--ink); }
+.msg-copy svg { width: 15px; height: 15px; }
+.msg-copy.ok { color: var(--ok); }
+.msg-text .msg-copy { margin-left: 0; }
+.msg-user .msg-copy { align-self: flex-end; }
 .msg-text { font-size: 15px; word-break: break-word; }
 .msg-text > :first-child { margin-top: 0; }
 .msg-text > :last-child { margin-bottom: 0; }

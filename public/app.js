@@ -41,6 +41,7 @@ const I = {
   broom: '<path d="m13 11 8.5-8.5"/><path d="M4.5 13.5 10.5 19.5"/><path d="M14.4 9.6a2 2 0 0 1 0 2.8L12 14.8 9.2 12l2.4-2.4a2 2 0 0 1 2.8 0Z"/><path d="M9.2 12 4 13.4c-.7.2-1 .9-.7 1.5.9 1.9 2.4 3.6 4.3 4.7.6.3 1.3 0 1.5-.6L10.6 14.8"/><path d="m6.5 16.6 1.4-1.4"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
   archive: '<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
   sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>',
 };
@@ -1055,13 +1056,40 @@ function renderWaits(el) {
     : `<div class="w-h">${tr("Waiting for a background task or a new message")}</div>`;
 }
 const OPEN_THINKING = new Set();
+/** Copy to the clipboard, falling back to a temporary textarea where the async API is unavailable (insecure contexts, some WebViews). */
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.append(ta); ta.select(); ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch { return false; }
+}
+/** The small copy button at the foot of a chat bubble; copies the message's source text (markdown for assistant replies). */
+function copyButton(text) {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "msg-copy";
+  b.innerHTML = icon("copy"); b.title = tr("Copy"); b.setAttribute("aria-label", tr("Copy"));
+  let timer;
+  b.onclick = async () => {
+    if (!(await copyText(text))) return toast(tr("Copy failed"), true);
+    b.innerHTML = icon("check"); b.classList.add("ok"); vibrate(10); toast(tr("Copied"));
+    clearTimeout(timer);
+    timer = setTimeout(() => { b.innerHTML = icon("copy"); b.classList.remove("ok"); }, 1400);
+  };
+  return b;
+}
 function itemEl(it, st = S.chat) {
   const d = document.createElement("div");
   if (it.k === "user") {
     d.className = "msg-user";
     const re = /\[Attached (image|file): ([^\]]+)\]/g;
     const found = [...it.text.matchAll(re)];
-    d.textContent = it.text.replace(re, "").replace(/\n*\(Sent from my phone — please take a look\.\)\s*$/, "").trim();
+    const shown = it.text.replace(re, "").replace(/\n*\(Sent from my phone — please take a look\.\)\s*$/, "").trim();
+    d.textContent = shown;
     if (found.length) {
       const box = document.createElement("div");
       box.className = "imgs";
@@ -1087,8 +1115,9 @@ function itemEl(it, st = S.chat) {
       }
       d.appendChild(box);
     }
+    if (shown) d.appendChild(copyButton(shown));
   }
-  else if (it.k === "command") { d.className = "msg-cmd"; d.textContent = it.text; }
+  else if (it.k === "command") { d.className = "msg-cmd"; d.textContent = it.text; if (it.text?.trim()) d.appendChild(copyButton(it.text)); }
   else if (it.k === "note") { d.className = "msg-note"; d.textContent = it.text; }
   else if (it.k === "thinking") {
     // Collapsed; stays open across re-renders while this phone has it open.
@@ -1121,6 +1150,7 @@ function itemEl(it, st = S.chat) {
       }
       if (box.childElementCount) d.appendChild(box);
     }
+    if (it.text?.trim()) d.appendChild(copyButton(it.text));
   }
   else if (it.k === "tool") {
     const det = document.createElement("details");
@@ -1188,6 +1218,7 @@ function queuedEl(text, st, local = false) {
     catch (e) { toast(e.message, true); b.disabled = false; }
   };
   q.appendChild(b);
+  q.appendChild(copyButton(text));
   return q;
 }
 
@@ -1468,13 +1499,14 @@ function openEnd(id) {
       <p class="muted" style="margin:0 0 16px">${s.status === "working" ? tr("“{name}” is working right now — it will be stopped and archived in OpenCode: it leaves this list, and the conversation is kept in OpenCode.", { name: esc(sname(s)) }) : tr("“{name}” will be archived in OpenCode: it leaves this list, and the conversation is kept in OpenCode.", { name: esc(sname(s)) })}</p>
       <button class="btn primary block" id="arch-ok">${icon("archive")} ${tr("Archive")}</button>`);
     el.querySelector("#arch-ok").onclick = async (e) => {
-      e.target.disabled = true;
+      const btn = e.currentTarget; // e.target may be the icon inside the button, and currentTarget is gone after the await
+      btn.disabled = true;
       try {
         await api(`/api/session/${id}/close`, {});
         close(); vibrate(20);
         if (S.view?.kind === "session") nav("#/");
         toast(tr("Archived"), false, { label: tr("Undo"), run: () => api(`/api/session/${id}/unarchive`, {}).then(() => toast(tr("Restored"))).catch((er) => toast(er.message, true)) });
-      } catch (er) { toast(er.message, true); e.target.disabled = false; }
+      } catch (er) { toast(er.message, true); btn.disabled = false; }
     };
     return;
   }
@@ -1619,7 +1651,11 @@ function openSessionMenu(id) {
   el.querySelector("#rn").onkeydown = (e) => { if (e.key === "Enter") el.querySelector("#rn-save").click(); };
   el.querySelector("#pinsw").onchange = (e) => save({ pinned: e.target.checked });
   el.querySelector("#mutesw").onchange = (e) => { save({ muted: e.target.checked }); toast(e.target.checked ? tr("Muted") : tr("Notifications on")); };
-  el.querySelector("#endb")?.addEventListener("click", () => { close(); openEnd(id); });
+  el.querySelector("#endb")?.addEventListener("click", () => {
+    close();
+    // openEnd opens a new sheet: wait for this sheet's history.back() first (as nav() does), or that popstate removes the new sheet at once.
+    if (backPending) backPending.then(() => openEnd(id)); else openEnd(id);
+  });
 }
 
 // ───────── commands & quick replies ─────────
