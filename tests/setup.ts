@@ -9,6 +9,8 @@ process.env.AWAY_CONFIG_DIR = join(root, "config");
 process.env.AWAY_DATA_DIR = join(root, "data");
 process.env.HOME = join(root, "home");
 process.env.AWAY_PI_SCAN = "0";
+process.env.AWAY_CODEX_SCAN = "0";
+delete process.env.CODEX_HOME;
 mkdirSync(process.env.HOME, { recursive: true });
 process.env.AWAY_TEST_ROOT = root;
 

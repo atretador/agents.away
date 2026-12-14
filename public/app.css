@@ -600,6 +600,7 @@ mark { background: color-mix(in oklab, var(--accent) 30%, transparent); color: v
 .k-claude { --k: #d9784a; }
 .k-opencode { --k: #5b8def; }
 .k-pi { --k: #9b6cf0; }
+.k-codex { --k: #5a8dee; }
 .msg-note { align-self: center; font-size: 12.5px; color: var(--ink-3); background: var(--bg-2); padding: 5px 12px; border-radius: 10px; text-align: center; max-width: 92%; }
 .oc-model { font-size: 14px; margin-bottom: 4px; }
 .linkbtn { border: 0; background: none; color: var(--accent); font-size: 13px; padding: 0 4px; }

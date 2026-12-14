@@ -1,6 +1,6 @@
 # AGENTS.md — working on Agents Away
 
-Agents Away is a self-hosted phone companion (PWA) for Claude Code and OpenCode sessions on a Linux PC.
+Agents Away is a self-hosted phone companion (PWA) for Claude Code, OpenCode, pi and Codex sessions on a Linux PC.
 User-facing docs: [README.md](README.md). This file is for coding agents changing the code.
 
 ## Stack and rules
@@ -48,13 +48,14 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
 | `src/updates.ts` | Opt-in release check (`settings.updateCheck`, `agents-away updates`): GitHub latest release once a day, state in `DATA_DIR/update.json`, one push per newer version |
 | `src/apk.ts` | The hosted Android APK (`DATA_DIR/android/agents-away.apk`, else `prebuilt/`): version/sha256/size from its `agents-away.json`; served on the onboarding listener and, after sign-in, on the HTTPS app; reported as `apk` in `/api/state` so ⚙ can offer an update |
 | `src/pi.ts` | pi support: live sessions from the extension's pid files (`CFG_DIR/pi/<pid>.json`), transcript lookup/parsing (`parsePiOne`, called from `parseLines`), titles, recent sessions |
+| `src/codex.ts` | Codex support: live TUIs from `/proc` (comm `codex`, not `exec`/`mcp`/… subcommands, on a pts), tied to a rollout by hook-reported pid, `resume <id>` on the command line, else the newest rollout of their cwd since they started; rollout parsing (`parseCodexOne`, called from `parseLines`), busy/model/effort/context from the rollout tail, titles from `session_index.jsonl`, recent sessions, model list from `models_cache.json` |
 | `pi/agents-away.ts` | The pi extension (installed to `~/.pi/agent/extensions/` by `agents-away hooks install`): writes the pid file, sends UserPromptSubmit/Stop hook events |
 | `src/config.ts` | Paths, ports, config/secrets, settings defaults |
 | `bin/agents-away` | CLI (Bun script): `hook`, `hooks`, `review`, `notify`, `pair`, `status`, `updates`, `attach` |
 | `bin/agents-away-certs` | Creates the private CA and server certificate |
 | `public/` | PWA: `index.html`, `app.js`, `app.css`, `sw.js` (push + notification actions), onboarding pages, icons |
 | `public/i18n.js`, `public/i18n/*.js` | Phone UI translations (`tr`/`trn`); `public/page-i18n.js` translates `onboard.html` and `unpaired.html` |
-| `shell/` | `claude` and `pi` wrappers (fish: `claude.fish`, `pi.fish`; bash/zsh: `claude.sh` has both) that start sessions in `tmux -L agents-away` |
+| `shell/` | `claude`, `pi` and `codex` wrappers (fish: `claude.fish`, `pi.fish`, `codex.fish`; bash/zsh: `claude.sh` has all three) that start sessions in `tmux -L agents-away` |
 | `skills/agents-away-review/` | Claude Code skill telling Claude how to use `agents-away review` |
 | `install.sh`, `agents-away.service.in`, `tmux.conf` | Installation |
 | `android/` | Optional Android app (Kotlin, Gradle): profiles for several PCs, each shown in a WebView of that PC's web app; see "Android app" below |
@@ -119,11 +120,12 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
 - **Reviews:** `agents-away review` long-polls `/review/:id/wait`. If it times out, the answer is later
   bracketed-pasted into the session as `[Phone review of "…" (id …)] …` (OpenCode: posted as a message;
   the CLI finds the session from `CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`).
-- **Skill:** `agents-away skill install|uninstall|status [--claude|--opencode|--pi]` copies
+- **Skill:** `agents-away skill install|uninstall|status [--claude|--opencode|--pi|--codex]` copies
   `skills/agents-away-review` to `~/.claude/skills`; OpenCode loads that folder too, so it only gets its
   own copy (`~/.config/opencode/skills`) when it can't see the Claude one. pi loads only
   `~/.pi/agent/skills` (and a project's `.pi/skills`), not the Claude folder, so it always gets its own
-  copy there (`--pi`, respecting `PI_CODING_AGENT_DIR`).
+  copy there (`--pi`, respecting `PI_CODING_AGENT_DIR`). Codex gets its own copy in `$CODEX_HOME/skills` (`--codex`);
+  `agents-away review` finds a Codex session from `CODEX_THREAD_ID`.
 - **pi** (`kind: "pi"`): a terminal TUI like Claude Code, so it's matched to a tmux pane by tty and driven with
   the same `sendText`/`sendKeys`. pi writes no per-process file, so the extension keeps
   `CFG_DIR/pi/<pid>.json` (`{pid, sessionId, file, cwd, name, status busy|idle, model, context}`) up to date
@@ -142,6 +144,18 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
   message (`rememberFirst`/`pendingFirstMessage` in pi.ts; from `/api/new` keyed by tmux name, from the composer
   by session id) and serves it as a `pending` user item (and the card title) until the transcript has messages;
   `tickWatchers` then resets the chat from the real file.
+- **Codex** (`kind: "codex"`): a terminal TUI matched to its tmux pane by tty and driven with `sendText`/`sendKeys`
+  like Claude Code (it needs the bracketed paste: typed text followed at once by Enter is taken as a paste burst
+  and not submitted). Rollouts are `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<uuidv7>.jsonl`, lines
+  `{timestamp, ordinal, type, payload}`; `parseLines` dispatches on the `{"timestamp":"` prefix and
+  `isCodexChatLine` keeps only `response_item`s (minus `additional_tools`) and error/abort `event_msg`s.
+  Code-mode `exec` calls are shown as Bash with the `cmd` pulled out of their JS. Codex writes no rollout until the
+  first message, so a new `cx-*` pane is a "Starting…" card until then (its folder-trust menu is a normal prompt
+  card). Approval menus use `›` and are read by `detectPrompt`; `pickQuestion` prefers Codex's "Would you like to …?"
+  header. Hooks (`$CODEX_HOME/hooks.json`, Claude-shaped payloads, trusted by the user with `/hooks`): the CLI adds
+  `away_pids` (its ancestors) so `noteCodexHook` can pin a pid to its session; `PermissionRequest` is handled as a
+  permission `Notification`. `/api/new` with `agent: "codex"` runs `codex [resume] [-m] [-c model_reasoning_effort=…]
+  [-s … -a on-request] -- [id] [prompt]`. No AskUserQuestion forms, subagents, waits or command palette.
 - **OpenCode:** polled every 5 s plus the SSE `/api/event` stream. Chat sync diffs item signatures
   and sends either the new suffix or a reset. Its OpenAPI spec is at `/openapi.json` on its server.
   - *Question forms* (`question` tool, event `form.created`/`replied`/`cancelled`): pending ones from

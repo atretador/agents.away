@@ -29,6 +29,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   say "Removing the claude wrapper, CLI link and skill"
   rm -f "$HOME/.config/fish/functions/claude.fish" "$CFG/claude.sh"
   [[ -f "$HOME/.config/fish/functions/pi.fish" ]] && grep -q "Agents Away" "$HOME/.config/fish/functions/pi.fish" && rm -f "$HOME/.config/fish/functions/pi.fish"
+  [[ -f "$HOME/.config/fish/functions/codex.fish" ]] && grep -q "Agents Away" "$HOME/.config/fish/functions/codex.fish" && rm -f "$HOME/.config/fish/functions/codex.fish"
   rc=$(shell_rc); [[ -n "$rc" && -f "$rc" ]] && sed -i '\|# Agents Away: run claude inside tmux$|d' "$rc"
   [[ -L "$BIN/agents-away" ]] && rm -f "$BIN/agents-away"
   [[ -L "$BIN/aa" && "$(readlink "$BIN/aa")" == "$ROOT/bin/agents-away" ]] && rm -f "$BIN/aa"
@@ -45,7 +46,7 @@ for c in bun tmux openssl systemctl; do have "$c" || missing+=("$c"); done
 if ((${#missing[@]})); then
   echo "Missing: ${missing[*]}. Install them first (bun: https://bun.sh)." >&2; exit 1
 fi
-have claude || have pi || have opencode || warn "None of claude (Claude Code), pi or opencode is on PATH — Agents Away will have nothing to show until one is."
+have claude || have pi || have opencode || have codex || warn "None of claude (Claude Code), pi, opencode or codex is on PATH — Agents Away will have nothing to show until one is."
 have rg       || warn "ripgrep (rg) not found — transcript search in the app won't work."
 have qrencode || warn "qrencode not found — 'agents-away pair' will print links instead of QR codes."
 have opencode || echo "    (OpenCode not found — optional; OpenCode sessions appear automatically if you install it.)"
@@ -71,7 +72,7 @@ case ":$PATH:" in *":$BIN:"*) ;; *) warn "$BIN is not on your PATH; add it so ho
 say "Claude Code hooks"
 "$ROOT/bin/agents-away" hooks install
 
-say "agents-away-review skill (lets Claude Code / OpenCode / pi send you files to approve)"
+say "agents-away-review skill (lets Claude Code / OpenCode / pi / Codex send you files to approve)"
 "$ROOT/bin/agents-away" skill install
 
 if ((NO_SHELL)); then
@@ -89,6 +90,12 @@ else
         if [[ -f "$HOME/.config/fish/functions/pi.fish" ]] && ! grep -q "Agents Away" "$HOME/.config/fish/functions/pi.fish"; then
           warn "~/.config/fish/functions/pi.fish exists and isn't Agents Away's — left alone. See shell/pi.fish."
         else cp "$ROOT/shell/pi.fish" "$HOME/.config/fish/functions/pi.fish"; echo "    installed ~/.config/fish/functions/pi.fish"; fi
+      fi
+      # Codex, only if it's installed
+      if command -v codex >/dev/null 2>&1; then
+        if [[ -f "$HOME/.config/fish/functions/codex.fish" ]] && ! grep -q "Agents Away" "$HOME/.config/fish/functions/codex.fish"; then
+          warn "~/.config/fish/functions/codex.fish exists and isn't Agents Away's — left alone. See shell/codex.fish."
+        else cp "$ROOT/shell/codex.fish" "$HOME/.config/fish/functions/codex.fish"; echo "    installed ~/.config/fish/functions/codex.fish"; fi
       fi ;;
     bash|zsh)
       cp "$ROOT/shell/claude.sh" "$CFG/claude.sh"

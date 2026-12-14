@@ -16,6 +16,7 @@ import {
 } from "./claude";
 import { detectAskForm, answerAsk, sameQuestion, bareAsk, type AskAnswer } from "./tmux";
 import { askQuestions, pendingAsk, isSessionId, type AskQuestion } from "./claude";
+import { listCodexProcs, codexTitle, recentCodexSessions, codexCatalog, codexContextUsage, noteCodexHook, rolloutMeta, CODEX_EFFORTS, CODEX_SESSIONS_DIR } from "./codex";
 import { listPiProcs, piTitle, recentPiSessions, PI_SESSIONS_DIR, rememberFirst, pendingFirstMessage, piCatalog, PI_THINKING, piContextUsage, piMeta } from "./pi";
 import { onToolHook, toolForScreen, toolLine } from "./approval";
 import { setPushTap, type PushPayload } from "./push";
@@ -73,7 +74,7 @@ type Session = {
   activityAt: number;
   startedAt: number;
   doneAt: number;
-  kind?: "claude" | "opencode" | "pi";
+  kind?: "claude" | "opencode" | "pi" | "codex";
   agentName?: string;
   modelName?: string;
   /** Reasoning effort: Claude Code's from the transcript, OpenCode's model variant. */
@@ -137,7 +138,7 @@ function hs(id: string) {
 let lastSnapshot = "";
 async function refresh() {
   const [panes, claudeProcs] = await Promise.all([listPanes(), listClaudeProcs()]);
-  const procs = [...claudeProcs, ...listPiProcs()];
+  const procs = [...claudeProcs, ...listPiProcs(), ...listCodexProcs()];
   const seen = new Set<string>();
   // One conversation can be live in several panes at once (resumed in a second terminal): each process
   // gets its own session on the phone — the earliest keeps the session id, the rest "<id>-<pid>" —
@@ -151,6 +152,7 @@ async function refresh() {
     if (!primary) aliasSession(id, p.sessionId);
     seen.add(id);
     const pi = "kind" in p && p.kind === "pi" ? p : null; // a pi session: no menus to detect, no subagents
+    const cx = "kind" in p && p.kind === "codex" ? p : null; // Codex: approval menus yes; no AskUserQuestion, subagents or /btw
     const pane = matchPane(p, panes);
     if (pane) matchedPanes.add(pane.socket + pane.paneId);
     const tpath = transcriptPath(p.sessionId, p.cwd);
@@ -158,10 +160,10 @@ async function refresh() {
     let prompt: Prompt | null = null, ask: Ask | null = null, bg = false, btw: Btw | null = null;
     if (pane && !pi) {
       const screen = await capture(pane.socket, pane.paneId);
-      bg = !!screen && canBackground(screen);
-      btw = screen ? detectBtw(screen, pane.width) : null;
+      bg = !cx && !!screen && canBackground(screen);
+      btw = screen && !cx ? detectBtw(screen, pane.width) : null;
       prompt = screen ? detectPrompt(screen) : null;
-      if (screen) ({ ask, prompt } = askState(p.sessionId, tpath, screen, prompt));
+      if (screen && !cx) ({ ask, prompt } = askState(p.sessionId, tpath, screen, prompt));
       if (prompt && screen) prompt = { ...prompt, tool: toolForScreen(p.sessionId, screen) };
     }
     // A permission notification that is no longer on screen has been answered (at the PC, usually).
@@ -170,18 +172,19 @@ async function refresh() {
     if (prompt || ask || h.attention) status = "waiting";
     else if (p.status === "busy" && !(h.doneAt > h.promptAt && h.doneAt > p.statusUpdatedAt)) status = "working";
     else status = "idle";
-    const baseTitle = pi ? (piTitle(tpath, p.name === basename(p.cwd) ? null : p.name) ?? pendingFirstMessage(p.sessionId, tpath, pane?.session)?.replace(/\s+/g, " ").trim().slice(0, 80) ?? null) : sessionTitle(tpath);
+    const baseTitle = cx ? codexTitle(tpath) : pi ? (piTitle(tpath, p.name === basename(p.cwd) ? null : p.name) ?? pendingFirstMessage(p.sessionId, tpath, pane?.session)?.replace(/\s+/g, " ").trim().slice(0, 80) ?? null) : sessionTitle(tpath);
     // A duplicate pane shares the conversation's title: suffix its tmux session name so the two cards differ.
     const title = !primary && baseTitle ? `${baseTitle} · ${pane?.session ?? p.pid}` : baseTitle;
     sessions.set(id, {
       ...(pi ? { kind: "pi", modelName: pi.model ?? piMeta(tpath).model, effort: piMeta(tpath).thinking } : {}),
+      ...(cx ? { kind: "codex", modelName: cx.model ?? undefined, effort: cx.effort } : {}),
       id, pid: p.pid, name: p.name, title, cwd: p.cwd, status,
       tmux: pane ? { socket: pane.socket, pane: pane.paneId, session: pane.session, attached: pane.attached, cols: pane.width } : null,
       attention: h.attention, prompt, lastInputAt: ttyLastInput(p.tty),
       activityAt: tpath ? statSync(tpath).mtimeMs : 0, startedAt: p.startedAt, doneAt: h.doneAt,
-      context: pi ? pi.context : contextUsage(tpath), agents: pi ? undefined : agentCountsFor(p.sessionId, tpath, true), ask,
+      context: pi ? pi.context : cx ? cx.context : contextUsage(tpath), agents: pi || cx ? undefined : agentCountsFor(p.sessionId, tpath, true), ask,
       canBackground: bg && !prompt && !ask, btw,
-      waits: pi ? undefined : (() => { const w = waitingOn(tpath, true); return w.length ? w : undefined; })(),
+      waits: pi || cx ? undefined : (() => { const w = waitingOn(tpath, true); return w.length ? w : undefined; })(),
     });
   }
   // Agents Away-socket panes Claude hasn't registered yet (e.g. sitting at the folder-trust prompt).
@@ -194,7 +197,8 @@ async function refresh() {
     const prompt = screen ? detectPrompt(screen) : null;
     const prev = sessions.get(id);
     sessions.set(id, {
-      ...(/^pi-/.test(pane.session) ? { kind: "pi" as const } : {}), // the wrapper and the phone name pi's tmux sessions pi-<folder>
+      // The wrappers and the phone name pi's tmux sessions pi-<folder> and Codex's cx-<folder>.
+      ...(/^pi-/.test(pane.session) ? { kind: "pi" as const } : /^cx-/.test(pane.session) ? { kind: "codex" as const } : {}),
       id, pid: pane.panePid, name: pane.session, title: prompt ? "Starting — needs you" : "Starting…", cwd: pane.cwd, status: prompt ? "waiting" : "working",
       tmux: { socket: pane.socket, pane: pane.paneId, session: pane.session, attached: pane.attached, cols: pane.width },
       attention: null, prompt, lastInputAt: ttyLastInput(pane.tty), activityAt: Date.now(), startedAt: prev?.startedAt ?? Date.now(), doneAt: 0,
@@ -231,6 +235,7 @@ piCatalog().catch(() => {}); setInterval(() => { piCatalog().catch(() => {}); },
 function cwdOfTranscript(id: string): string | null {
   const path = transcriptPath(id);
   if (!path) return null;
+  if (path.startsWith(CODEX_SESSIONS_DIR)) return rolloutMeta(path)?.cwd ?? null; // after Codex's long base instructions
   const head = readRange(path, 0, 64 * 1024);
   const mm = head.match(/"cwd":"((?:[^"\\]|\\.)*)"/);
   try { return mm ? JSON.parse(`"${mm[1]}"`) : null; } catch { return null; }
@@ -312,6 +317,13 @@ async function onHook(ev: any) {
   const name: string = ev.hook_event_name;
   if (!id || !name) return;
   if (name !== "PostToolUse" && name !== "PreToolUse") console.log("hook", name, id.slice(0, 8), ev.message ?? "");
+  if (Array.isArray(ev.away_pids)) noteCodexHook(ev.away_pids, id, ev.transcript_path);
+  if (name === "PermissionRequest") {
+    // Codex asks for approval through this hook (it has no Notification event): handle it like Claude's permission notification.
+    const cmd = ev.tool_input?.command, what = typeof cmd === "string" ? cmd : Array.isArray(cmd) ? cmd.join(" ") : ev.tool_name;
+    ev = { ...ev, hook_event_name: "Notification", message: ev.tool_input?.description || `Codex wants to run ${what ?? "a tool"}` };
+    return onHook(ev);
+  }
   onToolHook(id, ev);
   const h = hs(id);
   if (name === "UserPromptSubmit") { h.promptAt = Date.now(); h.attention = null; }
@@ -711,6 +723,9 @@ async function uniqueName(base: string) {
 
 // ───────────────────────── main HTTPS app ─────────────────────────
 
+const AGENT_KINDS = ["claude", "opencode", "pi", "codex"] as const;
+const installedAgents = () => AGENT_KINDS.filter((k) => k === "claude" || k === "opencode" || !!Bun.which(k));
+
 async function api(req: Request, url: URL, deviceKey: string): Promise<Response> {
   const p = url.pathname;
   const m = (re: RegExp) => p.match(re);
@@ -718,10 +733,13 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
   if (req.method === "POST" && req.headers.get("x-away") !== "1") return err("missing header", 403);
 
   if (p === "/api/state") {
+    // Agents this PC can start: Claude Code and OpenCode are always offered (OpenCode may run only as a service),
+    // pi and Codex only when installed. ⚙ lets the owner narrow the New session sheet down to some of them.
     return json({
       sessions: publicSessions(),
       reviews: R.listReviews().slice(0, 40).map(reviewSummary),
       settings: config.settings,
+      agents: installedAgents(),
       push: { publicKey: config.vapid.publicKey, subscribers: subscriptionCount() },
       host: hostname(),
       profile: profileName(),
@@ -736,10 +754,11 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
   if (p === "/api/recent") {
     const live = new Set(sessions.keys());
     return json({
-      recent: [...recentSessions(30), ...recentPiSessions(15)].sort((a, b) => b.mtime - a.mtime).slice(0, 30)
+      recent: [...recentSessions(30), ...recentPiSessions(15), ...recentCodexSessions(15)].sort((a, b) => b.mtime - a.mtime).slice(0, 30)
         .filter((r) => !live.has(r.sessionId)).map((r) => ({ ...r, kind: r.kind ?? "claude", home: r.cwd.replace(HOME, "~") })),
       dirs: knownProjectDirs().map((d) => ({ path: d, home: d.replace(HOME, "~") })),
       pi: !!Bun.which("pi"), // offer pi in the new-session sheet only where it's installed
+      codex: !!Bun.which("codex"),
     });
   }
   let mm;
@@ -1008,7 +1027,11 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
     const live = sessions.get(mm[1]);
     const path = transcriptPath(mm[1], live?.cwd);
     const cid = canonicalSession(mm[1]);
-    return json({ id: mm[1], live: !!live, kind: live?.kind ?? (path?.startsWith(PI_SESSIONS_DIR) ? "pi" : "claude"), cwd: live?.cwd ?? cwdOfTranscript(mm[1]), title: live?.kind === "pi" || path?.startsWith(PI_SESSIONS_DIR) ? piTitle(path) : sessionTitle(path), prefs: getPref(cid), context: path?.startsWith(PI_SESSIONS_DIR) || live?.kind === "pi" ? piContextUsage(path) : contextUsage(path), agents: agentCountsFor(cid, path, !!live) });
+    const kind = live?.kind ?? (path?.startsWith(PI_SESSIONS_DIR) ? "pi" : path?.startsWith(CODEX_SESSIONS_DIR) ? "codex" : "claude");
+    return json({ id: mm[1], live: !!live, kind, cwd: live?.cwd ?? cwdOfTranscript(mm[1]),
+      title: kind === "pi" ? piTitle(path) : kind === "codex" ? codexTitle(path) : sessionTitle(path), prefs: getPref(cid),
+      context: kind === "pi" ? piContextUsage(path) : kind === "codex" ? codexContextUsage(path) : contextUsage(path),
+      agents: kind === "codex" ? undefined : agentCountsFor(cid, path, !!live) });
   }
   if (p === "/api/upload" && req.method === "POST") {
     const fd = await req.formData();
@@ -1025,6 +1048,7 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
   if (p === "/api/pi/catalog") {
     try { return json(await piCatalog()); } catch (e: any) { return err(e.message, 502); }
   }
+  if (p === "/api/codex/catalog") return json(codexCatalog());
   if (p === "/api/opencode/catalog") {
     try { return json({ ...(await OC.catalog()), ...OC.recentModels() }); } catch (e: any) { return err(e.message, 502); }
   }
@@ -1049,6 +1073,22 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
       const name = await uniqueName("pi-" + basename(cwd));
       await newSession(cwd, name, args, "pi");
       if (b.prompt && !b.resume) rememberFirst("tmux:" + name, String(b.prompt));
+      return json({ ok: true, tmux: name });
+    }
+    if (b.agent === "codex") {
+      const args: string[] = [];
+      if (b.resume) { if (!isSessionId(b.resume)) return err("bad session id"); args.push("resume"); }
+      if (b.cxModel && /^[\w.:-]{1,80}$/.test(String(b.cxModel))) args.push("-m", String(b.cxModel));
+      if (b.cxEffort && CODEX_EFFORTS.includes(b.cxEffort)) args.push("-c", `model_reasoning_effort="${b.cxEffort}"`);
+      // Codex's own presets: read-only, auto (workspace-write, asks for the rest), full access.
+      const MODES: Record<string, string[]> = { "read-only": ["-s", "read-only", "-a", "on-request"], auto: ["-s", "workspace-write", "-a", "on-request"], full: ["-s", "danger-full-access", "-a", "on-request"] };
+      if (MODES[b.cxMode]) args.push(...MODES[b.cxMode]);
+      args.push("--"); // the session id and the prompt are positional; a prompt starting with "-" is text
+      if (b.resume) args.push(String(b.resume));
+      if (b.prompt) args.push(String(b.prompt));
+      if (args[args.length - 1] === "--") args.pop();
+      const name = await uniqueName("cx-" + basename(cwd));
+      await newSession(cwd, name, args, "codex");
       return json({ ok: true, tmux: name });
     }
     const args: string[] = [];
@@ -1095,6 +1135,12 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
     for (const k of ["quietWhenActive", "notifyOnStop", "notifyOnAttention"] as const) if (typeof b[k] === "boolean") config.settings[k] = b[k];
     if (typeof b.activeWindowSec === "number") config.settings.activeWindowSec = Math.max(0, Math.min(3600, b.activeWindowSec));
     if (typeof b.signInDays === "number") config.settings.signInDays = Math.max(1, Math.min(365, Math.round(b.signInDays)));
+    if (Array.isArray(b.launchAgents)) {
+      const picked = AGENT_KINDS.filter((k) => b.launchAgents.includes(k));
+      if (!picked.length) return err("Keep at least one agent");
+      // Everything installed picked = no filter, so an agent installed later shows up without a visit to ⚙.
+      config.settings.launchAgents = installedAgents().every((k) => picked.includes(k)) ? [] : picked;
+    }
     if (typeof b.profileName === "string") config.settings.profileName = b.profileName.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 40);
     saveConfig();
     return json({ settings: config.settings });

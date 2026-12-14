@@ -3,6 +3,21 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## 0.4.0 — 2026-12-13
+
+- Codex sessions: a running `codex` (started through the new `codex` wrapper, so it's in the Agents Away tmux)
+  shows up like a Claude Code session — chat, status, model, effort and context %, replies, interrupt and
+  answering its approval prompts from the card or the notification. Start new Codex sessions from the phone
+  (model, effort and its permission presets) and resume old ones. `agents-away hooks install` adds hooks to
+  `~/.codex/hooks.json` for notifications; trust them once with `/hooks` in Codex. `agents-away skill install`
+  gives Codex the review skill too (`--codex`).
+- ⚙ → This PC → **Agents**: pick which agents New session offers, for starting and resuming — say only Claude
+  Code and Codex, or only OpenCode and pi. Running sessions always show. The choice is kept on the PC and applies
+  to every paired phone; an agent installed later shows up unless you had narrowed the list.
+- Fix: the test suite wrote its sample pi and Claude Code sessions into your real home folder (Bun ignores
+  `$HOME` for `os.homedir()`). Agents Away now reads `$HOME` first. Leftovers from earlier runs can be deleted:
+  `~/.pi/agent/sessions/--work-app--` and `~/.claude/projects/-work-app`.
+
 ## 0.3.8 — 2026-12-12
 
 - Every chat message now has a small copy button at its foot — yours, the agent's replies, slash commands

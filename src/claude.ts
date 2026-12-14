@@ -3,6 +3,7 @@ import { readdirSync, readlinkSync, statSync, openSync, readSync, closeSync, exi
 import { CLAUDE_DIR } from "./config";
 import type { Pane } from "./tmux";
 import { parsePiOne, piTranscript } from "./pi";
+import { parseCodexOne, codexTranscript, isCodexChatLine } from "./codex";
 
 export type ClaudeProc = {
   pid: number;
@@ -100,6 +101,8 @@ export function transcriptPath(sessionId: string, cwd?: string): string | null {
   }
   const pi = piTranscript(sessionId);
   if (pi) return pi;
+  const cx = codexTranscript(sessionId);
+  if (cx) return cx;
   try {
     for (const d of readdirSync(PROJ_DIR)) {
       const p = join(PROJ_DIR, d, sessionId + ".jsonl");
@@ -195,6 +198,15 @@ export function parseLines(text: string, base?: number, sidechain = false): Pars
       try { o = JSON.parse(line); } catch { continue; }
       const n0 = items.length;
       parsePiOne(o, items);
+      if (base !== undefined) for (let i = n0; i < items.length; i++) (items[i] as any).o = lineOff;
+      continue;
+    }
+    if (head.startsWith('{"timestamp":"')) { // a Codex rollout (see codex.ts)
+      if (!isCodexChatLine(line)) continue;
+      let o: any;
+      try { o = JSON.parse(line); } catch { continue; }
+      const n0 = items.length;
+      parseCodexOne(o, items);
       if (base !== undefined) for (let i = n0; i < items.length; i++) (items[i] as any).o = lineOff;
       continue;
     }
@@ -313,7 +325,7 @@ export function lastAssistantText(path: string | null): string | null {
   return null;
 }
 
-export type Recent = { sessionId: string; cwd: string; title: string | null; mtime: number; path: string; kind?: "pi" };
+export type Recent = { sessionId: string; cwd: string; title: string | null; mtime: number; path: string; kind?: "pi" | "codex" };
 
 let recentCache: { at: number; list: Recent[] } | null = null;
 export function recentSessions(limit = 25): Recent[] {

@@ -98,9 +98,20 @@ const vibrate = (n = 10) => navigator.vibrate?.(n);
 // Inside the Agents Away Android app: it provides profiles (several PCs), notifications and certificate
 // trust itself, through this bridge. Absent in a browser / installed web app.
 const NATIVE = window.AwayNative ?? null;
-/** The coding agent behind a session, as shown to the user ("pi" is a product name, not translated). */
-const agentName = (kind) => (kind === "opencode" ? "OpenCode" : kind === "pi" ? "pi" : "Claude");
-const KINDS = ["claude", "opencode", "pi"];
+/** The coding agent behind a session, as shown to the user (product names, not translated). */
+const agentName = (kind) => (kind === "opencode" ? "OpenCode" : kind === "pi" ? "pi" : kind === "codex" ? "Codex" : "Claude");
+const KINDS = ["claude", "opencode", "pi", "codex"];
+/** Agents the New session sheet offers: the installed ones, narrowed down in ⚙ → This PC (never none). */
+function launchAgents() {
+  const inst = S.agents ?? KINDS, pick = S.settings?.launchAgents ?? [];
+  const on = pick.length ? inst.filter((k) => pick.includes(k)) : inst;
+  return on.length ? on : inst;
+}
+/** The agent the Start tab begins with: this phone's last pick, if it's still offered. */
+const launchAgent = () => (launchAgents().includes(prefs.launchAgent) ? prefs.launchAgent : launchAgents()[0]);
+const AGENT_PRODUCT = { claude: "Claude Code", opencode: "OpenCode", pi: "pi", codex: "Codex" };
+/** Resuming a past session starts it with the same agent; Claude takes the launch options. */
+const resumeBody = (kind) => (kind === "pi" || kind === "codex" ? { agent: kind } : launchBody());
 const kindOf = (s) => (KINDS.includes(s?.kind) ? s.kind : "claude");
 /** Which coding agent a session belongs to: shown on every card and in the session header. */
 const agentBadge = (kind, extra = "") => `<span class="chip agent k-${kind}">${agentName(kind)}${extra ? " · " + esc(extra) : ""}</span>`;
@@ -288,7 +299,7 @@ function onMsg(m) {
 async function loadState() {
   try {
     const j = await api("/api/state");
-    Object.assign(S, { sessions: j.sessions, reviews: j.reviews, settings: j.settings, push: j.push, host: j.host, profile: j.profile, version: j.version, update: j.update ?? null, apk: j.apk ?? null });
+    Object.assign(S, { sessions: j.sessions, reviews: j.reviews, settings: j.settings, agents: j.agents ?? KINDS, push: j.push, host: j.host, profile: j.profile, version: j.version, update: j.update ?? null, apk: j.apk ?? null });
     try { NATIVE?.serverInfo(JSON.stringify({ profile: j.profile, version: j.version })); } catch {}
     if (S.view?.kind === "home") renderHome();
     if (S.view?.kind === "review") renderReview(S.view.id);
@@ -703,7 +714,7 @@ function updateSessionChrome() {
         const info = S.ended?.id === S.view.id ? S.ended : await api(`/api/session/${S.view.id}/info`).catch(() => null);
         if (!info?.cwd) return toast(tr("Don't know which folder it ran in"), true);
         if (!(await ask(tr("Resume this session?"), tr("It opens in a new terminal on the PC. Make sure it isn't still open somewhere."), tr("Resume")))) return;
-        try { await api("/api/new", { cwd: info.cwd, resume: S.view.id, ...(info.kind === "pi" ? { agent: "pi" } : launchBody()) }); toast(tr("Resuming… it will appear on the home screen")); nav("#/"); }
+        try { await api("/api/new", { cwd: info.cwd, resume: S.view.id, ...resumeBody(info.kind) }); toast(tr("Resuming… it will appear on the home screen")); nav("#/"); }
         catch (e) { toast(e.message, true); }
       };
     }
@@ -836,7 +847,7 @@ function renderDock(s) {
   if (!s.canReply) {
     html += `<div class="watch-only">${tr("<b>Watch-only.</b> This session was started outside tmux, so Agents Away can show it but can't type into it. To reply from here: exit it on the PC and resume it from <b>New session → Resume</b>, or run <code>claude --resume</code> again (new sessions go through tmux automatically).")}</div>`;
   } else {
-    html += `${S.keysOpen ? `<div class="keys">${s.kind === "pi" ? "" : `<button id="palbtn" class="accent-key">${icon("zap")} ${s.kind === "opencode" ? tr("Quick replies") : tr("Commands")}</button>`}${(s.kind === "opencode" && !ocTerm ? [[tr("Esc — interrupt"), "Escape"]] : [
+    html += `${S.keysOpen ? `<div class="keys">${s.kind === "pi" || s.kind === "codex" ? "" : `<button id="palbtn" class="accent-key">${icon("zap")} ${s.kind === "opencode" ? tr("Quick replies") : tr("Commands")}</button>`}${(s.kind === "opencode" && !ocTerm ? [[tr("Esc — interrupt"), "Escape"]] : [
       ["Esc", "Escape"], ["⏎", "Enter"], ["↑", "Up"], ["↓", "Down"], ["Tab", "Tab"], ["⇧Tab", "BTab"], ["^C", "C-c"], ["^O", "C-o"], ["1", "1"], ["2", "2"], ["3", "3"], ["y", "y"], ["n", "n"],
     ]).map(([l, k]) => `<button data-key="${k}">${l}</button>`).join("")}</div>` : ""}
     <div class="attachments" id="atts"></div>
@@ -2368,6 +2379,27 @@ async function piPicker(box) {
   draw();
 }
 
+// Codex: model (from Codex's own model list), reasoning effort and its permission presets.
+async function codexPicker(box) {
+  box.innerHTML = `<div class="muted" style="padding:10px 0">${tr("Loading…")}</div>`;
+  let cat;
+  try { cat = S.cxCatalog = await api("/api/codex/catalog"); }
+  catch (e) { if (!(cat = S.cxCatalog)) { box.innerHTML = `<div class="watch-only">${esc(e.message)}</div>`; return; } }
+  const o = (prefs.cx ??= {});
+  const MODES = [["", tr("Default")], ["read-only", tr("Read-only")], ["auto", tr("Auto")], ["full", tr("Full access")]];
+  box.cxChoice = () => ({ model: cat.models.some((m) => m.slug === o.model) ? o.model : "", effort: cat.efforts.includes(o.effort) ? o.effort : "", mode: o.mode ?? "" });
+  const draw = () => {
+    const c = box.cxChoice();
+    const chips = (k, list) => `<div class="chips" data-cx="${k}">${list.map(([v, l]) => `<button data-v="${esc(v)}" class="${c[k] === v ? "on" : ""}">${esc(l)}</button>`).join("")}</div>`;
+    box.innerHTML = `
+      <div class="field"><label>${tr("Model")}</label>${chips("model", [["", cat.defaultModel ? `${tr("Default")} (${cat.defaultModel})` : tr("Default")], ...cat.models.map((m) => [m.slug, m.name])])}</div>
+      <div class="field"><label>${tr("Effort")}</label>${chips("effort", [["", tr("Default")], ...cat.efforts.map((e) => [e, e])])}</div>
+      <div class="field"><label>${tr("Permissions")}</label>${chips("mode", MODES)}</div>`;
+    box.querySelectorAll("[data-cx]").forEach((g) => g.querySelectorAll("button").forEach((b) => (b.onclick = () => { o[g.dataset.cx] = b.dataset.v; savePrefs(); draw(); })));
+  };
+  draw();
+}
+
 async function openNew() {
   const { el, close } = sheet(`<h3>${tr("New session")}</h3>
     <div class="tabs"><button class="on" data-t="new">${tr("Start")}</button><button data-t="resume">${tr("Resume")}</button></div>
@@ -2376,9 +2408,9 @@ async function openNew() {
   try { data = await api("/api/recent"); } catch (e) { el.querySelector("#pane").textContent = e.message; return; }
   const pane = el.querySelector("#pane");
   const showNew = () => {
-    const agent = prefs.launchAgent ?? "claude";
+    const agent = launchAgent(), offered = launchAgents();
     pane.innerHTML = `
-      <div class="seg-row" id="agentsel" style="margin-bottom:14px"><button data-a="claude" class="${agent === "claude" ? "on" : ""}">Claude Code</button><button data-a="opencode" class="${agent === "opencode" ? "on" : ""}">OpenCode</button>${data.pi ? `<button data-a="pi" class="${agent === "pi" ? "on" : ""}">pi</button>` : ""}</div>
+      ${offered.length > 1 ? `<div class="seg-row" id="agentsel" style="margin-bottom:14px">${offered.map((k) => `<button data-a="${k}" class="${agent === k ? "on" : ""}">${AGENT_PRODUCT[k]}</button>`).join("")}</div>` : ""}
       <div class="field"><label>${tr("Folder")}</label><input id="cwd" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(data.dirs[0]?.home ?? "~")}"></div>
       <div class="dirs">${data.dirs.slice(0, 14).map((d, i) => `<button data-dir="${esc(d.home)}" class="${i === 0 ? "on" : ""}">${esc(d.home)}</button>`).join("")}</div>
       <div class="spacer"></div><div class="spacer"></div>
@@ -2387,9 +2419,10 @@ async function openNew() {
       <button class="btn primary block" id="go">${tr("Start session")}</button>`;
     const box = pane.querySelector("#launchbox");
     const drawLaunch = () => {
-      const ag = prefs.launchAgent ?? "claude";
+      const ag = launchAgent();
       if (ag === "opencode") ocPicker(box);
       else if (ag === "pi") piPicker(box);
+      else if (ag === "codex") codexPicker(box);
       else { box.innerHTML = launchPicker(); wireLaunch(box); }
       pane.querySelector("#first").placeholder = tr("What should {agent} do?", { agent: agentName(ag) });
     };
@@ -2407,12 +2440,16 @@ async function openNew() {
       e.target.disabled = true;
       try {
         const cwd = pane.querySelector("#cwd").value.trim(), prompt = pane.querySelector("#first").value.trim() || undefined;
-        if ((prefs.launchAgent ?? "claude") === "opencode") {
+        if (launchAgent() === "opencode") {
           const o = prefs.oc ?? {}, c = box.ocChoice?.() ?? { model: o.model, variant: o.variant };
           const r = await api("/api/new", { cwd, prompt, agent: "opencode", ocModel: c.model || undefined, ocVariant: c.variant || undefined, ocAgent: o.agent || undefined });
           close(); toast(tr("OpenCode session started")); vibrate(20);
           if (r.id) nav("#/s/" + r.id);
-        } else if ((prefs.launchAgent ?? "claude") === "pi") {
+        } else if (launchAgent() === "codex") {
+          const c = box.cxChoice?.() ?? {};
+          await api("/api/new", { cwd, prompt, agent: "codex", cxModel: c.model || undefined, cxEffort: c.effort || undefined, cxMode: c.mode || undefined });
+          close(); toast(tr("Starting…")); vibrate(20);
+        } else if (launchAgent() === "pi") {
           const c = box.piChoice?.() ?? {};
           await api("/api/new", { cwd, prompt, agent: "pi", piModel: c.model || undefined, piThinking: c.thinking || undefined });
           close(); toast(tr("Starting…")); vibrate(20);
@@ -2424,13 +2461,15 @@ async function openNew() {
     };
   };
   const showResume = () => {
-    pane.innerHTML = launchPicker() + (data.recent.length ? data.recent.map((r) => `<button class="list-row" data-sid="${esc(r.sessionId)}" data-cwd="${esc(r.cwd)}" data-kind="${esc(r.kind ?? "claude")}">
+    const recent = data.recent.filter((r) => launchAgents().includes(r.kind ?? "claude"));
+    // Claude's model/effort options apply to resumed Claude sessions only.
+    pane.innerHTML = (launchAgents().includes("claude") ? launchPicker() : "") + (recent.length ? recent.map((r) => `<button class="list-row" data-sid="${esc(r.sessionId)}" data-cwd="${esc(r.cwd)}" data-kind="${esc(r.kind ?? "claude")}">
       <div class="grow"><div class="t">${esc(r.title || r.sessionId.slice(0, 8))}</div><div class="s">${esc(r.home)}</div></div><span class="muted" style="font-size:12px">${ago(r.mtime)}</span></button>`).join("")
       : `<div class="empty">${tr("No recent sessions")}</div>`);
     wireLaunch(pane);
     pane.querySelectorAll("[data-sid]").forEach((b) => (b.onclick = async () => {
       if (!(await ask(tr("Resume “{title}”?", { title: b.querySelector(".t").textContent }), tr("Make sure it isn't still open in a terminal on the PC."), tr("Resume")))) return;
-      try { await api("/api/new", { cwd: b.dataset.cwd, resume: b.dataset.sid, ...(b.dataset.kind === "pi" ? { agent: "pi" } : launchBody()) }); close(); toast(tr("Resuming…")); }
+      try { await api("/api/new", { cwd: b.dataset.cwd, resume: b.dataset.sid, ...resumeBody(b.dataset.kind) }); close(); toast(tr("Resuming…")); }
       catch (err) { toast(err.message, true); }
     }));
   };
@@ -2490,6 +2529,9 @@ async function openSettings() {
     <div class="field"><label>${tr("Name")}</label>
       <div style="display:flex;gap:8px"><input id="pcname" style="flex:1;font-family:var(--font)" maxlength="40" placeholder="${esc(S.host)}" value="${esc(st.profileName || "")}"><button class="btn" id="pcname-save">${tr("Save")}</button></div>
       <div class="d muted" style="font-size:12.5px;margin-top:6px">${tr("Shown in the Agents Away Android app, where you can switch between PCs.")}</div></div>
+    ${(S.agents ?? KINDS).length > 1 ? `<div class="field"><label>${tr("Agents")}</label>
+      <div class="chips" id="launch-agents">${(S.agents ?? KINDS).map((k) => `<button data-ag="${k}" class="${launchAgents().includes(k) ? "on" : ""}" aria-pressed="${launchAgents().includes(k)}">${AGENT_PRODUCT[k]}</button>`).join("")}</div>
+      <div class="d muted" style="font-size:12.5px;margin-top:6px">${tr("Which agents New session offers, for starting and resuming. Running sessions always show. Applies to all paired phones.")}</div></div>` : ""}
     ${apkBlock}
     <h3 style="margin-top:26px">${tr("Appearance")}</h3>
     <div class="set-label">${tr("Language")}</div>
@@ -2541,6 +2583,16 @@ async function openSettings() {
   el.querySelector("#p-on")?.addEventListener("change", (e) => (e.target.checked ? enablePush() : disablePush()));
   el.querySelector("#p-native")?.addEventListener("click", () => NATIVE?.openNotificationSettings());
   el.querySelector("#apk-update")?.addEventListener("click", () => downloadMedia("/agents-away.apk", apkName, apk?.size));
+  el.querySelectorAll("[data-ag]").forEach((b) => (b.onclick = async () => {
+    const on = new Set(launchAgents());
+    on.has(b.dataset.ag) ? on.delete(b.dataset.ag) : on.add(b.dataset.ag);
+    if (!on.size) { toast(tr("Keep at least one agent"), true); return; }
+    try {
+      const j = await api("/api/settings", { launchAgents: [...on] }); S.settings = j.settings;
+      el.querySelectorAll("[data-ag]").forEach((x) => { const v = launchAgents().includes(x.dataset.ag); x.classList.toggle("on", v); x.setAttribute("aria-pressed", String(v)); });
+      vibrate(10);
+    } catch (e) { toast(e.message, true); }
+  }));
   el.querySelector("#pcname-save").onclick = async () => {
     try {
       const j = await api("/api/settings", { profileName: el.querySelector("#pcname").value });

@@ -319,9 +319,10 @@ const reviews = [
 
 // ───────── server ─────────
 const json = (d: unknown) => Response.json(d, { headers: { "cache-control": "no-store" } });
+const settings = { quietWhenActive: true, activeWindowSec: 90, notifyOnStop: true, notifyOnAttention: true, signInDays: 30, profileName: "", launchAgents: [] as string[] };
+const AGENTS = ["claude", "opencode", "pi", "codex"];
 const state = () => ({
-  sessions, reviews,
-  settings: { quietWhenActive: true, activeWindowSec: 90, notifyOnStop: true, notifyOnAttention: true, signInDays: 30 },
+  sessions, reviews, settings, agents: AGENTS,
   push: { publicKey: "demo", subscribers: 1 }, host: "workstation", version: demoVersion, profile: "workstation",
   apk: { version: demoVersion, sha256: "demo", size: apkBytes.length },
 });
@@ -334,8 +335,20 @@ Bun.serve({
     if (p === "/ws") return server.upgrade(req) ? undefined : new Response("upgrade failed", { status: 400 });
     if (p === "/api/compact") { if (req.method === "POST") { const b = await req.json(); demoCompact = b.window; } return json({ window: demoCompact }); }
     if (p === "/api/state") return json(state());
+    if (p === "/api/settings" && req.method === "POST") { // only the agent picker is kept (in memory) in the demo
+      const b = await req.json().catch(() => ({}));
+      if (Array.isArray(b.launchAgents)) {
+        const picked = AGENTS.filter((k) => b.launchAgents.includes(k));
+        settings.launchAgents = picked.length === AGENTS.length ? [] : picked;
+      }
+      return json({ settings });
+    }
+    if (p === "/api/codex/catalog") return json({ models: [{ slug: "gpt-6-luna", name: "GPT-6-Luna" }, { slug: "gpt-5.6-terra", name: "GPT-5.6-Terra" }], defaultModel: "", efforts: ["minimal", "low", "medium", "high", "xhigh"] });
     if (p === "/api/recent") return json({
-      recent: [{ sessionId: "old1", title: "Upgrade to React 20", cwd: "/home/demo/code/site", home: "~/code/site", mtime: now - 86400_000 }],
+      recent: [
+        { sessionId: "old1", title: "Upgrade to React 20", cwd: "/home/demo/code/site", home: "~/code/site", mtime: now - 86400_000, kind: "claude" },
+        { sessionId: "01a271ed-0000-7000-8000-0000000000c1", title: "Fix flaky checkout test", cwd: "/home/demo/code/shop", home: "~/code/shop", mtime: now - 2 * 86400_000, kind: "codex" },
+      ],
       dirs: ["~/code/site", "~/code/shop", "~/code/api", "~/code/billing", "~/code/docs"].map((h) => ({ path: h, home: h })),
     });
     if (/^\/api\/session\/[\w-]+\/changes$/.test(p)) return json(changes);

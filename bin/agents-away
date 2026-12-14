@@ -38,6 +38,7 @@ const [cmd, ...rest] = process.argv.slice(2);
 // loads ~/.claude/skills itself (unless OPENCODE_DISABLE_CLAUDE_CODE[_SKILLS] is set), so a second copy
 // is only written when OpenCode can't already see the Claude one (or with --force). pi: ~/.pi/agent/skills/<name>
 // (pi loads only that folder and a project's .pi/skills — not the Claude one — so it always gets its own copy).
+// Codex: $CODEX_HOME/skills/<name> (default ~/.codex), its own copy too.
 const SKILL = "agents-away-review";
 function skillSource() {
   const p = join(dirname(realpathSync(import.meta.path)), "..", "skills", SKILL, "SKILL.md");
@@ -45,27 +46,31 @@ function skillSource() {
   return readFileSync(p, "utf8");
 }
 const XDG_CFG = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
-const SKILL_DIRS = { claude: join(homedir(), ".claude", "skills", SKILL), opencode: join(XDG_CFG, "opencode", "skills", SKILL), pi: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent"), "skills", SKILL) };
+const CODEX_HOME = () => process.env.CODEX_HOME || join(homedir(), ".codex");
+const hasCodex = () => existsSync(CODEX_HOME()) || Bun.which("codex") !== null;
+const SKILL_DIRS = { claude: join(homedir(), ".claude", "skills", SKILL), opencode: join(XDG_CFG, "opencode", "skills", SKILL), pi: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent"), "skills", SKILL), codex: join(CODEX_HOME(), "skills", SKILL) };
 const hasClaude = () => existsSync(join(homedir(), ".claude"));
 const hasOpenCode = () => existsSync(join(XDG_CFG, "opencode")) || Bun.which("opencode") !== null;
 const ocReadsClaude = () => !/^(1|true)$/i.test(process.env.OPENCODE_DISABLE_CLAUDE_CODE ?? "") && !/^(1|true)$/i.test(process.env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS ?? "");
-const skillFile = (a: "claude" | "opencode" | "pi") => join(SKILL_DIRS[a], "SKILL.md");
-function skillState(a: "claude" | "opencode", src: string) {
+type Agent = "claude" | "opencode" | "pi" | "codex";
+const skillFile = (a: Agent) => join(SKILL_DIRS[a], "SKILL.md");
+function skillState(a: Agent, src: string) {
   if (!existsSync(skillFile(a))) return "missing";
   return readFileSync(skillFile(a), "utf8") === src ? "current" : "outdated";
 }
 
 async function skill(args: string[]) {
   const action = args.find((a) => !a.startsWith("-")) ?? "status";
-  const only = args.includes("--claude") ? "claude" : args.includes("--opencode") ? "opencode" : args.includes("--pi") ? "pi" : null;
+  const only = args.includes("--claude") ? "claude" : args.includes("--opencode") ? "opencode" : args.includes("--pi") ? "pi" : args.includes("--codex") ? "codex" : null;
   const force = args.includes("--force");
   const src = skillSource();
-  const write = (a: "claude" | "opencode" | "pi") => { mkdirSync(SKILL_DIRS[a], { recursive: true }); writeFileSync(skillFile(a), src); console.log(`${{ claude: "Claude Code", opencode: "OpenCode", pi: "pi" }[a]}: installed ${skillFile(a)}`); };
+  const write = (a: Agent) => { mkdirSync(SKILL_DIRS[a], { recursive: true }); writeFileSync(skillFile(a), src); console.log(`${{ claude: "Claude Code", opencode: "OpenCode", pi: "pi", codex: "Codex" }[a]}: installed ${skillFile(a)}`); };
   if (action === "install") {
     const doClaude = only ? only === "claude" : hasClaude();
     const doOc = only ? only === "opencode" : hasOpenCode();
     const doPi = only ? only === "pi" : hasPi();
-    if (!doClaude && !doOc && !doPi) { console.log("Neither Claude Code (~/.claude), OpenCode nor pi (~/.pi/agent) was found. Use --claude, --opencode or --pi to install anyway."); return; }
+    const doCodex = only ? only === "codex" : hasCodex();
+    if (!doClaude && !doOc && !doPi && !doCodex) { console.log("None of Claude Code (~/.claude), OpenCode, pi (~/.pi/agent) or Codex (~/.codex) was found. Use --claude, --opencode, --pi or --codex to install anyway."); return; }
     if (doClaude) write("claude");
     if (doOc) {
       if (existsSync(skillFile("claude")) && ocReadsClaude() && !force) {
@@ -74,10 +79,11 @@ async function skill(args: string[]) {
       } else write("opencode");
     }
     if (doPi) write("pi");
+    if (doCodex) write("codex");
     return;
   }
   if (action === "uninstall") {
-    for (const a of ["claude", "opencode", "pi"] as const) {
+    for (const a of ["claude", "opencode", "pi", "codex"] as const) {
       if (only && only !== a) continue;
       if (existsSync(SKILL_DIRS[a])) { rmSync(SKILL_DIRS[a], { recursive: true, force: true }); console.log(`Removed ${SKILL_DIRS[a]}`); }
     }
@@ -94,9 +100,12 @@ async function skill(args: string[]) {
     const piState = skillState("pi", src);
     if (piState !== "missing") console.log(`pi:           ${label[piState]}  ${skillFile("pi")}`);
     else console.log(`pi:           not installed${hasPi() ? "" : " (pi not found)"}`);
+    const cxState = skillState("codex", src);
+    if (cxState !== "missing") console.log(`Codex:        ${label[cxState]}  ${skillFile("codex")}`);
+    else console.log(`Codex:        not installed${hasCodex() ? "" : " (Codex not found)"}`);
     return;
   }
-  console.error("agents-away skill install|uninstall|status [--claude|--opencode|--pi] [--force]"); process.exit(2);
+  console.error("agents-away skill install|uninstall|status [--claude|--opencode|--pi|--codex] [--force]"); process.exit(2);
 }
 
 /** SHA-256 fingerprint of the private CA, shown so it can be compared on the phone (the setup page is plain HTTP). */
@@ -107,7 +116,7 @@ function caFingerprint(): string | null {
 }
 
 function usage() {
-  console.log(`agents-away ${JSON.parse(readFileSync(join(import.meta.dir, "../package.json"), "utf8")).version} — phone companion for Claude Code and OpenCode sessions
+  console.log(`agents-away ${JSON.parse(readFileSync(join(import.meta.dir, "../package.json"), "utf8")).version} — phone companion for Claude Code, OpenCode, pi and Codex sessions
 
   agents-away review [options] <file>...   Send files to the phone for approval (images/videos preview;
                                       any other file — zip, apk, binaries… — arrives as a download)
@@ -127,19 +136,31 @@ function usage() {
   agents-away status                       Show what the server sees
   agents-away updates on|off|check|status  Daily check for a new release on GitHub (off by default);
                                      a newer one is announced with one notification
-  agents-away hooks install|uninstall|status   Manage the Claude Code hooks (and the pi extension) Agents Away needs
-  agents-away skill install|uninstall|status [--claude|--opencode|--pi]
+  agents-away hooks install|uninstall|status   Manage the Claude Code and Codex hooks (and the pi extension) Agents Away needs
+  agents-away skill install|uninstall|status [--claude|--opencode|--pi|--codex]
                                      The agents-away-review skill (lets agents send you things to review)
-  agents-away hook                         (used by Claude Code hooks; reads JSON on stdin)`);
+  agents-away hook                         (used by Claude Code and Codex hooks; reads JSON on stdin)`);
 }
 
 async function hook() {
   // Never block or fail Claude: read stdin, fire, exit 0.
   try {
-    const input = await Bun.stdin.text();
+    let input = await Bun.stdin.text();
+    // Our ancestors, so the server can tell which Codex process (with no session file of its own) ran this hook.
+    try { const ev = JSON.parse(input); if (ev && typeof ev === "object") { ev.away_pids = ancestors(); input = JSON.stringify(ev); } } catch {}
     await call("/hook", { method: "POST", body: input, headers: { "content-type": "application/json", "x-away-pane": process.env.TMUX_PANE ?? "" } }, 1500);
   } catch {}
   process.exit(0);
+}
+
+function ancestors(): number[] {
+  const out: number[] = [];
+  let pid = process.ppid;
+  for (let i = 0; i < 8 && pid > 1; i++) {
+    out.push(pid);
+    try { pid = Number(readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1].split(" ")[1]); } catch { break; }
+  }
+  return out;
 }
 
 /** Walk up the process tree to the Claude Code process that ran us and read its session id. */
@@ -179,7 +200,7 @@ async function review(args: string[]) {
   fd.append("pane", process.env.TMUX_PANE ?? "");
   const tmuxSock = (process.env.TMUX ?? "").split(",")[0];
   fd.append("socket", tmuxSock ? basename(tmuxSock) : "default");
-  fd.append("session_id", process.env.CLAUDE_CODE_SESSION_ID || process.env.OPENCODE_SESSION_ID || ancestorSessionId());
+  fd.append("session_id", process.env.CLAUDE_CODE_SESSION_ID || process.env.OPENCODE_SESSION_ID || process.env.CODEX_THREAD_ID || ancestorSessionId());
   if (async || wait === 0) fd.append("async", "1");
   let res: Response;
   try { res = await call("/review", { method: "POST", body: fd }, 30000); }
@@ -233,7 +254,7 @@ async function withdraw(id: string | undefined, rest: string[]) {
 }
 
 async function listPending() {
-  const sid = process.env.CLAUDE_CODE_SESSION_ID || process.env.OPENCODE_SESSION_ID || ancestorSessionId();
+  const sid = process.env.CLAUDE_CODE_SESSION_ID || process.env.OPENCODE_SESSION_ID || process.env.CODEX_THREAD_ID || ancestorSessionId();
   const j = await (await call(`/reviews?session=${encodeURIComponent(sid)}`)).json() as any;
   if (!j.reviews.length) { console.log(sid ? "No pending reviews from this session." : "No pending reviews."); return; }
   for (const r of j.reviews) console.log(`${r.id}  ${r.title}${r.message ? ` — ${r.message.slice(0, 80)}` : ""}  (${Math.round((Date.now() - r.createdAt) / 60000)} min ago)`);
@@ -499,6 +520,7 @@ async function hooks(sub: string | undefined) {
       : stale.length ? `Agents Away hooks are installed but out of date (${stale.join(", ")}): run agents-away hooks install`
       : present.length ? `Partly installed: ${present.join(", ")}` : "Agents Away hooks are not installed.");
     const pst = piExt("status"); if (pst) console.log(pst);
+    const cst = codexHooks("status"); if (cst) console.log(cst);
     return;
   }
   if (sub !== "install" && sub !== "uninstall") { console.error("agents-away hooks install|uninstall|status"); process.exit(2); }
@@ -517,6 +539,41 @@ async function hooks(sub: string | undefined) {
   writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
   console.log(sub === "install" ? `Installed Agents Away hooks (${HOOK_EVENTS.join(", ")}) in ${file}` : `Removed Agents Away hooks from ${file}`);
   const pmsg = piExt(sub); if (pmsg) console.log(pmsg);
+  const cmsg = codexHooks(sub); if (cmsg) console.log(cmsg);
+}
+
+// ───────── Codex hooks ($CODEX_HOME/hooks.json, same shape as Claude Code's) ─────────
+// Codex has no Notification event: it asks for approval through PermissionRequest (we never answer it, so the
+// normal prompt shows). SessionStart tells the server which process a new session belongs to.
+const CODEX_HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop"];
+function codexHooks(sub: string): string | null {
+  if (!hasCodex()) return null;
+  const file = join(CODEX_HOME(), "hooks.json");
+  const command = `${join(homedir(), ".local/bin/agents-away")} hook`;
+  const isOurs = (h: any) => typeof h?.command === "string" && / hook$/.test(h.command) && /agents-away/.test(h.command);
+  let cfg: any = {};
+  if (existsSync(file)) {
+    try { cfg = JSON.parse(readFileSync(file, "utf8")); }
+    catch { return `Codex: ${file} isn't valid JSON — not touching it.`; }
+  }
+  const present = CODEX_HOOK_EVENTS.filter((ev) => (cfg.hooks?.[ev] ?? []).some((m: any) => (m.hooks ?? []).some(isOurs)));
+  if (sub === "status") return present.length === CODEX_HOOK_EVENTS.length ? "Codex hooks are installed (Codex runs them once you trust them in /hooks)."
+    : present.length ? `Codex hooks are partly installed (${present.join(", ")}): run agents-away hooks install` : "Codex hooks are not installed.";
+  if (existsSync(file)) copyFileSync(file, `${file}.bak.agents-away-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+  cfg.hooks ??= {};
+  for (const ev of CODEX_HOOK_EVENTS) {
+    const list: any[] = Array.isArray(cfg.hooks[ev]) ? cfg.hooks[ev] : [];
+    for (const m of list) if (Array.isArray(m.hooks)) m.hooks = m.hooks.filter((h: any) => !isOurs(h));
+    cfg.hooks[ev] = list.filter((m) => !Array.isArray(m.hooks) || m.hooks.length);
+    if (sub === "install") cfg.hooks[ev].push({ hooks: [{ type: "command", command, timeout: 5 }] });
+    if (!cfg.hooks[ev].length) delete cfg.hooks[ev];
+  }
+  if (!Object.keys(cfg.hooks).length) delete cfg.hooks;
+  mkdirSync(CODEX_HOME(), { recursive: true });
+  writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
+  return sub === "install"
+    ? `Installed Codex hooks in ${file}. Codex skips new hooks until you trust them: run /hooks in Codex once and trust the agents-away ones.`
+    : `Removed Codex hooks from ${file}.`;
 }
 
 const VERSION = JSON.parse(readFileSync(join(import.meta.dir, "../package.json"), "utf8")).version as string;

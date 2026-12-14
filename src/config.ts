@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "
 import { randomBytes } from "node:crypto";
 import * as webpush from "web-push";
 
-export const HOME = homedir();
+// $HOME first: Bun's homedir() ignores it, and the tests point it at a temp folder so they never touch the real one.
+export const HOME = process.env.HOME || homedir();
 export const CFG_DIR = process.env.AWAY_CONFIG_DIR ?? join(HOME, ".config/agents-away");
 export const DATA_DIR = process.env.AWAY_DATA_DIR ?? join(HOME, ".local/share/agents-away");
 export const CERT_DIR = join(CFG_DIR, "certs");
@@ -31,6 +32,7 @@ export type Settings = {
   notifyOnAttention: boolean;
   signInDays: number; // a phone is signed out after this many days without opening the app
   profileName: string; // this PC's name in the apps ("" = the hostname)
+  launchAgents: string[]; // agents the New session sheet offers for starting and resuming ([] = every installed one)
 };
 
 type Config = {
@@ -63,6 +65,7 @@ function load(): Config {
     notifyOnStop: true,
     notifyOnAttention: true,
     signInDays: 30,
+    launchAgents: [],
     profileName: "",
   };
   if (existsSync(CONFIG_FILE)) {

@@ -90,6 +90,8 @@ export async function sendText(socket: string, pane: string, text: string, submi
 
 /** The question line above a menu: the last line ending in "?" (skips link lines like "Security guide"). */
 function pickQuestion(above: string[]) {
+  // Codex's approval header ("Would you like to run the following command?") sits above a "Reason: …?" line.
+  for (let i = above.length - 1; i >= Math.max(0, above.length - 10); i--) if (/^Would you like to\b.*\?$/.test(above[i])) return i;
   for (let i = above.length - 1; i >= Math.max(0, above.length - 8); i--) if (above[i].includes("?")) return i;
   return above.length - 1;
 }
@@ -425,7 +427,7 @@ function loginShell(): string {
 /** A string tmux won't expand as a format (#(cmd), #{var}): "#" → "##". */
 export const tmuxLiteral = (s: string) => s.replaceAll("#", "##");
 
-export async function newSession(cwd: string, name: string, claudeArgs: string[], bin: "claude" | "pi" = "claude") {
+export async function newSession(cwd: string, name: string, claudeArgs: string[], bin: "claude" | "pi" | "codex" = "claude") {
   const sh = loginShell();
   const quote = /fish$/.test(sh) ? fishQuote : posixQuote;
   const cmd = ["exec", bin, ...claudeArgs.map(quote)].join(" ");

@@ -3,7 +3,7 @@
 [![CI](https://github.com/atretador/agents.away/actions/workflows/ci.yml/badge.svg)](https://github.com/atretador/agents.away/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**A phone companion for the coding agents running on your own PC: [Claude Code](https://docs.claude.com/en/docs/claude-code), [OpenCode](https://opencode.ai) and [pi](https://pi.dev).**
+**A phone companion for the coding agents running on your own PC: [Claude Code](https://docs.claude.com/en/docs/claude-code), [OpenCode](https://opencode.ai), [pi](https://pi.dev) and [Codex](https://developers.openai.com/codex/cli).**
 Follow a session's chat live, answer it, approve permission prompts, get push notifications when
 it needs you or finishes, and let your agent send you screenshots to approve, all from your phone.
 Use whichever agents you like, one or all of them: none is required, and they show up side by side.
@@ -66,10 +66,11 @@ its notifications straight from them, with no push service in between.
   Approve / Request changes / Reject, plus a comment. Images, videos and audio preview inline; any other file
   (a zip, an APK, a binary…) arrives as a downloadable item, and text-like files (markdown, HTML, plain
   text, logs) also get a **View** button that renders them in place. The answer goes back to Claude.
-- **Start, resume and end sessions** from the phone, choosing model, effort and permission mode.
+- **Start, resume and end sessions** from the phone, choosing model, effort and permission mode. ⚙ → Agents
+  limits which agents the New session sheet offers (e.g. only Claude Code and Codex).
 - **Search** across all past Claude Code transcripts.
-- **Claude Code, OpenCode and pi** sessions in one list, each with its chat, replies, interrupt, and starting and
-  resuming sessions. What each one supports differs a little: see [OpenCode](#opencode) and [pi](#pi).
+- **Claude Code, OpenCode, pi and Codex** sessions in one list, each with its chat, replies, interrupt, and starting and
+  resuming sessions. What each one supports differs a little: see [OpenCode](#opencode), [pi](#pi) and [Codex](#codex).
 - **Themes:** Warm Light and Warm Dark, neutral Light and Dark, and Black (near-black, OpenCode-style);
   Auto follows the phone. Accent colours and text size too.
 - **Languages:** English, Spanish and Brazilian Portuguese. It follows the phone's language, or pick one
@@ -79,7 +80,7 @@ its notifications straight from them, with no push service in between.
 
 - Linux with a systemd user session (Arch, Debian/Ubuntu, Fedora… tested on Arch).
 - [Bun](https://bun.sh) ≥ 1.1, `tmux` ≥ 3.2, `openssl`.
-- At least one coding agent: [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude` on your PATH), [OpenCode](https://opencode.ai) or [pi](https://pi.dev) (`pi` on your PATH). Any combination works.
+- At least one coding agent: [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude` on your PATH), [OpenCode](https://opencode.ai), [pi](https://pi.dev) (`pi` on your PATH) or [Codex](https://developers.openai.com/codex/cli) (`codex` on your PATH). Any combination works.
 - Optional: `ripgrep` (search), `qrencode` (QR codes when pairing).
 - A phone on the same network as the PC, or connected to it over a VPN. Android/Chrome works best;
   iOS needs the app added to the Home Screen before it can receive notifications (iOS 16.4+).
@@ -95,6 +96,7 @@ feature without warning, so here is exactly what it has been tested with:
 | Claude Code | 2.1.329 | Newer versions usually work; if something breaks after an update, open an issue with the version |
 | OpenCode | 2.3.2 | Uses OpenCode's own server API |
 | pi | 0.80.2 | Reads pi's session files and uses a small pi extension for status |
+| Codex | 0.177.4 | Reads Codex's session files (`~/.codex/sessions`) and its terminal screen; hooks for notifications |
 | OS | Arch Linux (kernel 7.3) | Any Linux with a systemd user session should work; macOS/Windows aren't supported |
 | Bun / tmux | 1.4.4 / 3.8 | Bun ≥ 1.1 and tmux ≥ 3.2 required |
 | Shell | fish 4.9 | The bash/zsh wrapper is included but has had less real-world use |
@@ -270,6 +272,23 @@ ones. A pi that was already running loads the extension with `/reload`.
 pi has no permission prompts, so there are no approval cards, and v1 has no subagents or terminal tab.
 Sessions started outside the wrapper (not in tmux) are watch-only, as with Claude Code.
 
+### Codex
+
+[Codex](https://developers.openai.com/codex/cli) sessions work like Claude Code ones. The installer adds a
+`codex` wrapper that starts Codex in the same `agents-away` tmux socket (its tmux sessions are named
+`cx-<folder>`), and `agents-away hooks install` adds Agents Away's hooks to `~/.codex/hooks.json`. **Codex
+skips new hooks until you trust them:** after installing, open Codex once, run `/hooks` and trust the
+`agents-away hook` entries. Without them everything still works except notifications.
+
+A running Codex appears in the app with its chat (messages, commands and their output, web searches,
+reasoning summaries), status, model, effort and context-window %. You can reply, interrupt (Esc), answer
+its approval prompts ("Would you like to run the following command?") from the card or the notification,
+start new sessions (model from Codex's own list, reasoning effort, and its read-only / auto / full-access
+presets) and resume old ones. Titles are the thread names Codex gives its sessions. Headless `codex exec`
+runs (scripts, agents.teams workers) aren't listed. Picking an effort passes a `-c` override, which makes
+Codex skip its shared background server for that session and show a warning about it; leave effort on
+Default to avoid that. Not yet supported: subagents, the command palette and search.
+
 ### OpenCode
 
 If [OpenCode](https://opencode.ai) is installed, its sessions appear in the app whenever its
@@ -365,7 +384,7 @@ Found a vulnerability? Please report it privately, not in a public issue: see [S
 
 ## How it works
 
-This describes Claude Code; pi works the same way (see [pi](#pi)), and OpenCode is read through its server API.
+This describes Claude Code; pi and Codex work the same way (see [pi](#pi) and [Codex](#codex)), and OpenCode is read through its server API.
 
 Claude Code writes a small status file per running session (`~/.claude/sessions/<pid>.json`) and a
 transcript (`~/.claude/projects/…/<session>.jsonl`). Agents Away reads both, matches each session to its
@@ -408,9 +427,9 @@ doesn't proxy, share or resell access. To stay within
 
 This is a summary, not legal advice; the linked terms are what count.
 
-Agents Away is an independent open-source project, not affiliated with or endorsed by Anthropic or
-OpenCode or pi. Claude and Claude Code are trademarks of Anthropic, PBC; OpenCode and pi are projects of
-their respective owners. They're named here only to say what Agents Away works with.
+Agents Away is an independent open-source project, not affiliated with or endorsed by Anthropic, OpenAI,
+OpenCode or pi. Claude and Claude Code are trademarks of Anthropic, PBC; Codex is a product of OpenAI; OpenCode and pi
+are projects of their respective owners. They're named here only to say what Agents Away works with.
 
 ## Changelog
 
