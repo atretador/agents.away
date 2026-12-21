@@ -1139,6 +1139,12 @@ function itemEl(it, st = S.chat) {
     det.ontoggle = () => { det.open ? OPEN_THINKING.add(key) : OPEN_THINKING.delete(key); };
     d.className = "msg-think-wrap"; d.appendChild(det);
   }
+  else if (it.k === "plan") {
+    // A plan file Claude Code wrote or edited: its terminal shows it in full, so the chat does too.
+    d.className = "msg-plan";
+    d.innerHTML = `<div class="plan-head">${icon("file")}<span>${tr("Plan")}</span></div><div class="plan-body msg-text">${md(it.text)}</div>`;
+    d.appendChild(copyButton(it.text));
+  }
   else if (it.k === "text") {
     d.className = "msg-text"; d.innerHTML = md(it.text);
     d.querySelectorAll("img").forEach((img) => {

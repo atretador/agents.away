@@ -3,6 +3,11 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## 0.4.1 — 2026-12-21
+
+- Chat: a plan Claude Code writes for review (`~/.claude/plans/…md`, shown in full in its terminal) now appears
+  in full in the chat as a Plan card after the Write or Edit, instead of only a collapsed tool row.
+
 ## 0.4.0 — 2026-12-13
 
 - Codex sessions: a running `codex` (started through the new `codex` wrapper, so it's in the Agents Away tmux)

@@ -779,6 +779,9 @@ mark { background: color-mix(in oklab, var(--accent) 30%, transparent); color: v
 
 /* Thinking (reasoning) of thinking models, collapsed by default */
 .msg-think-wrap { align-self: stretch; }
+.msg-plan { align-self: stretch; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-2); padding: 0 12px 4px; }
+.msg-plan .plan-head { display: flex; align-items: center; gap: 7px; padding: 8px 0 6px; border-bottom: 1px solid var(--line); color: var(--ink-2); font-size: 13.5px; }
+.msg-plan .plan-head svg { width: 15px; height: 15px; color: var(--accent); flex: none; }
 .msg-think { border: 1px solid var(--line); border-radius: 12px; background: var(--bg-2); font-size: 13.5px; }
 .msg-think > summary { display: flex; align-items: center; gap: 7px; padding: 7px 12px; cursor: pointer; color: var(--ink-2); list-style: none; user-select: none; }
 .msg-think > summary::-webkit-details-marker { display: none; }

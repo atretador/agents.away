@@ -134,11 +134,23 @@ export type Item =
   | { k: "thinking"; text: string; ts?: string } // a thinking model's reasoning or narration summary, shown collapsed
   | { k: "tool"; id: string; name: string; summary: string; detail: string; ts?: string; until?: number } // until: a timed wait ends (ms)
   | { k: "result"; id: string; text: string; error: boolean }
+  | { k: "plan"; text: string; ts?: string } // a plan file Claude Code wrote or edited (shown in full in its terminal)
   | { k: "queued"; text: string; ts?: string }
   | { k: "unqueue"; text?: string; ts?: string };
 
 function clip(s: string, n: number) {
   return s.length > n ? s.slice(0, n) + `\n… (${s.length - n} more chars)` : s;
+}
+
+/** The full text of a Claude Code plan file (`~/.claude/plans/…md`) after a successful Write or Edit, from the
+ *  result line's `toolUseResult`: Write has the file in `content`, Edit has `originalFile` + `oldString`/`newString`. */
+function planFrom(r: any): string | null {
+  if (!r || typeof r.filePath !== "string" || !/\/\.claude\/plans\/.+\.md$/.test(r.filePath)) return null;
+  let t: string | null = null;
+  if (typeof r.content === "string") t = r.content;
+  else if (typeof r.originalFile === "string" && typeof r.oldString === "string" && typeof r.newString === "string" && r.oldString)
+    t = r.replaceAll ? r.originalFile.split(r.oldString).join(r.newString) : r.originalFile.replace(r.oldString, () => r.newString);
+  return t?.trim() ? clip(t.trim(), 20000) : null;
 }
 
 /** When a timed wait ends: ScheduleWakeup's delay, or a Bash command that is just `sleep N`. */
@@ -248,6 +260,7 @@ function parseOne(o: any, items: Item[], setTitle: (t: string) => void, sidechai
             if (typeof b.content === "string") t = b.content;
             else if (Array.isArray(b.content)) t = b.content.map((x: any) => (x.type === "text" ? x.text : x.type === "image" ? "[image]" : "")).join("\n");
             items.push({ k: "result", id: b.tool_use_id, text: clip(t.replace(REMINDER, "").trim(), 1500), error: !!b.is_error });
+            if (!b.is_error) { const p = planFrom(o.toolUseResult); if (p) items.push({ k: "plan", text: p, ts }); }
           }
         }
       }

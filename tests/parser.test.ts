@@ -24,6 +24,22 @@ describe("parseLines", () => {
     expect(items).toEqual([{ k: "thinking", text: "The build went through.", ts: expect.anything() }]);
   });
 
+  test("a plan file Claude Code writes or edits is shown in full after its tool result; failed writes and other files are not", () => {
+    const plan = "/home/u/.claude/plans/s1-drafts/plan-for-review.md";
+    const items = parse(
+      L.assistant([L.toolUse("w0", "Write", { file_path: plan, content: "# Old" })]),
+      L.user([L.toolResult("w0", "<tool_use_error>File has not been read yet.</tool_use_error>", true)]),
+      L.assistant([L.toolUse("w1", "Write", { file_path: plan, content: "# Plan\n\n- Ships\n" })]),
+      L.user([L.toolResult("w1", "The file has been updated successfully.")], { toolUseResult: { type: "update", filePath: plan, content: "# Plan\n\n- Ships\n" } }),
+      L.assistant([L.toolUse("e1", "Edit", { file_path: plan, old_string: "Ships", new_string: "Ships S, M, L" })]),
+      L.user([L.toolResult("e1", "The file has been updated successfully.")], { toolUseResult: { filePath: plan, oldString: "Ships", newString: "Ships S, M, L", originalFile: "# Plan\n\n- Ships\n", structuredPatch: [] } }),
+      L.assistant([L.toolUse("w2", "Write", { file_path: "/repo/notes.md", content: "x" })]),
+      L.user([L.toolResult("w2", "ok")], { toolUseResult: { type: "create", filePath: "/repo/notes.md", content: "x" } }),
+    );
+    expect(items.filter((i: any) => i.k === "plan").map((i: any) => i.text)).toEqual(["# Plan\n\n- Ships", "# Plan\n\n- Ships S, M, L"]);
+    expect(items.map((i: any) => i.k).slice(2, 5)).toEqual(["tool", "result", "plan"]);
+  });
+
   test("user text, assistant text and tool calls", () => {
     const items = parse(
       L.user("Fix the login bug"),
