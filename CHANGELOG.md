@@ -3,7 +3,7 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
-## Unreleased
+## 0.4.2 — 2026-12-22
 
 - Fix: approval prompts where Claude Code shows a countdown ("will automatically block this request in 0:25")
   couldn't be answered from the phone: every tap said the prompt was already answered.
