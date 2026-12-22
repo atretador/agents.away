@@ -38,12 +38,35 @@ const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 export function toolForScreen(sessionId: string, screen: string): ToolView | null {
   const list = pending.get(sessionId);
   if (!list?.length) return null;
+  const byEnd = commandByEnd(list, screen);
+  if (byEnd !== undefined) return byEnd && describeTool(byEnd.name, byEnd.input, byEnd.cwd);
   const text = norm(screen);
   for (const p of [...list].reverse()) {
     const hint = hintOf(p);
     if (hint && text.includes(norm(hint))) return describeTool(p.name, p.input, p.cwd);
   }
   return null;
+}
+
+// Terminal wrapping and the box around a command add breaks anywhere, so compare without spaces and box lines.
+const squeeze = (s: string) => s.replace(/[\s│┃╭╮╰╯─━╌┆]+/g, "");
+const MIN_END = 40;
+
+/** A long command's start has scrolled off the screen, but its end sits right above the menu: pick the command
+ *  with the longest end on screen. undefined = none is; null = two different commands fit equally well. */
+function commandByEnd(list: Pending[], screen: string): Pending | null | undefined {
+  const text = squeeze(screen);
+  let best: Pending | null | undefined, bestLen = 0;
+  for (const p of list) {
+    if (p.name !== "Bash") continue;
+    const cmd = squeeze(String(p.input?.command ?? ""));
+    if (cmd.length < MIN_END || !text.includes(cmd.slice(-MIN_END))) continue;
+    let lo = MIN_END, hi = cmd.length; // the longest suffix that is on screen
+    while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (text.includes(cmd.slice(-mid))) lo = mid; else hi = mid - 1; }
+    if (lo > bestLen) { best = p; bestLen = lo; }
+    else if (lo === bestLen && best && best.input.command !== p.input.command) best = null;
+  }
+  return best;
 }
 
 function hintOf(p: Pending): string {
@@ -58,7 +81,7 @@ function hintOf(p: Pending): string {
   }
 }
 
-const MAX_CODE = 4000, MAX_MD = 12_000, MAX_DIFF = 160;
+const MAX_CODE = 4000, MAX_CMD = 40_000, MAX_MD = 12_000, MAX_DIFF = 160;
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + "\n…" : s);
 
 function showPath(p: string, cwd: string): string {
@@ -101,7 +124,9 @@ export function describeTool(name: string, input: any, cwd = ""): ToolView {
     case "Bash":
       v.title = "Run a command";
       v.desc = i.description ? String(i.description) : undefined;
-      v.code = clip(String(i.command ?? ""), MAX_CODE);
+      // In full, since it's what gets approved; a gigantic one keeps its start and its end.
+      v.code = String(i.command ?? "");
+      if (v.code.length > MAX_CMD) { v.code = v.code.slice(0, MAX_CMD / 2) + "\n\n[…]\n\n" + v.code.slice(-MAX_CMD / 2); v.clipped = true; }
       break;
     case "Edit":
       v.title = "Edit";
@@ -150,7 +175,7 @@ export function describeTool(name: string, input: any, cwd = ""): ToolView {
 /** One line for the sessions list and notifications: "Plan ready: …", "Run: npm test", "Edit: src/a.ts". */
 export function toolLine(t: ToolView): string {
   if (t.md) { const h = t.md.split("\n").map((l) => l.replace(/^[#>*\s-]+/, "").replace(/[*_`]/g, "").trim()).find(Boolean); return `Plan ready${h ? ": " + h : ""}`; }
-  if (t.name === "Bash" || t.name === "bash" || t.name === "shell") return `Run: ${t.code?.split("\n")[0] ?? ""}`;
+  if (t.name === "Bash" || t.name === "bash" || t.name === "shell") return `Run: ${clip(t.code?.split("\n")[0] ?? "", 300)}`; // push payloads are small
   if (t.path) return `${t.title}: ${t.path}`;
   return t.fields?.[0] ? `${t.title}: ${t.fields[0][1].split("\n")[0]}` : t.title;
 }

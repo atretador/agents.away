@@ -70,6 +70,27 @@ test("prompt fingerprint: same prompt → same key (cursor ignored); different p
   expect(promptKey(a)).not.toBe(promptKey({ ...a, question: "Allow edit?" }));
 });
 
+test("a countdown above the menu doesn't change the prompt or its key", () => {
+  const at = (time: string, cmd = "rm -f $R/*", nl = " ") => detectPrompt(` │ ${cmd}
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ │ Dangerous rm operation on possibly-empty variable path: $R/*
+ ⚠ Claude Code will automatically block this request in${nl}${time}, to avoid holding up an unattended session
+
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+ ↑ 522 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel`)!;
+  const a = at("0:25");
+  expect(a.question).toBe("Do you want to proceed?");
+  expect(a.context.at(-1)).toBe("⚠ Claude Code will automatically block this request soon, to avoid holding up an unattended session");
+  for (const t of ["0:24", "1:05", "10:00", "9s", "1m 5s"]) expect(at(t)).toEqual(a);
+  expect(at("0:25", undefined, "\n ")).toEqual(at("0:24", undefined, "\n ")); // wrapped in a narrow pane
+  expect(at("0:25", "rm -rf ~").key).not.toBe(a.key);
+});
+
 import { canBackground } from "../src/tmux";
 test("run-in-background hint, in and outside tmux", () => {
   expect(canBackground("  ⎿  $ npm test (5s · 6 lines)\n     (ctrl+b ctrl+b (twice) to run in background)\n✢ Doodling…")).toBe(true);

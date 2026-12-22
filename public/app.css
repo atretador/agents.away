@@ -811,6 +811,7 @@ mark { background: color-mix(in oklab, var(--accent) 30%, transparent); color: v
 .tv-fields dt { color: var(--ink-3); }
 .tv-fields dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .tv-more { margin: 0; font-size: 12.5px; }
+.tv-notes { margin: 0; font-size: 13px; line-height: 1.4; color: var(--wait); white-space: pre-line; overflow-wrap: anywhere; }
 
 /* "Run in background" (Claude Code's ctrl+b for a long-running command or subagent) */
 .bg-bar { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; flex-wrap: wrap; }

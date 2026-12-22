@@ -835,7 +835,7 @@ function renderDock(s) {
     const p = s.prompt;
     html += `<div class="prompt-card">
       <div class="q">${icon("alert")}<span>${esc(p.question)}</span></div>
-      ${p.tool ? toolView(p.tool) : p.context.length ? `<pre class="ctx">${esc(p.context.join("\n"))}</pre>` : ""}
+      ${p.tool ? toolView(p.tool) + (p.notes?.length ? `<p class="tv-notes">${esc(p.notes.join("\n"))}</p>` : "") : p.context.length ? `<pre class="ctx">${esc(p.context.join("\n"))}</pre>` : ""}
       ${s.canReply ? `<div class="opts">${p.options.map((o) => `<button class="btn ${o.n === primaryOpt(p) ? "primary" : ""}" data-opt="${o.n}"><span class="n">${o.n}</span>${esc(o.label)}</button>`).join("")}</div>` : ""}
     </div>`;
   } else if (s.attention) {
@@ -859,7 +859,13 @@ function renderDock(s) {
       <button class="icon-btn send" id="sendbtn" aria-label="${tr("Send")}" disabled>${icon("send")}</button>
     </div>`;
   }
+  // The same prompt drawn again: stay where the user had scrolled to in its command, diff or plan.
+  const SCROLLS = ".prompt-card, .prompt-card .tv-code, .prompt-card .tv-diff, .prompt-card .tv-md, .prompt-card .ctx";
+  const promptId = s.prompt?.key ? s.id + " " + s.prompt.key : "";
+  const scrolled = promptId && dock.dataset.prompt === promptId ? [...dock.querySelectorAll(SCROLLS)].map((e) => e.scrollTop) : [];
   dock.innerHTML = html;
+  dock.dataset.prompt = promptId;
+  if (scrolled.length) dock.querySelectorAll(SCROLLS).forEach((e, i) => { e.scrollTop = scrolled[i] ?? 0; });
   if (s.prompt?.form) wireOcForm(s, dock);
   dock.querySelectorAll("[data-opt]").forEach((b) => (b.onclick = async () => {
     b.disabled = true; vibrate();

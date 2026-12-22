@@ -1,5 +1,6 @@
 import { test, expect, describe } from "bun:test";
 import { describeTool, editDiff, onToolHook, toolForScreen, toolLine } from "../src/approval";
+import { detectPrompt } from "../src/tmux";
 
 const pre = (sid: string, id: string, tool_name: string, tool_input: any) => onToolHook(sid, { hook_event_name: "PreToolUse", tool_use_id: id, tool_name, tool_input, cwd: "/w/app" });
 
@@ -41,6 +42,36 @@ describe("matching the prompt on screen", () => {
     expect(toolForScreen("m2", "Edit file\n other.ts\n Do you want to make this edit?")).toBeNull();
     onToolHook("m2", { hook_event_name: "Stop" });
     expect(toolForScreen("m2", "ls")).toBeNull();
+  });
+});
+
+describe("a command too long for the screen", () => {
+  const body = Array.from({ length: 500 }, (_, i) => `    line ${i} = compute(${i})`).join("\n");
+  const cmd = (dir: string, tail = "") => `cat > a.py <<'E'\n${body}\nE\nR=/tmp/${dir}; rm -f $R/*\nfor v in match quarter; do blender -b --python tools/make.py -- shot $R/$v.png > $R/$v.log 2>&1 & done; wait${tail}`;
+  // The last lines only, boxed and wrapped mid-command, as Claude Code draws them.
+  const screenOf = (c: string) => {
+    const rows = c.split("\n").slice(-6).flatMap((l) => l.match(/.{1,60}/g) ?? [""]).map((l) => " │ " + l);
+    return `${rows.join("\n")}\n${"╌".repeat(60)}\n\n │ Dangerous rm operation on possibly-empty variable path: $R/*\n ⚠ Claude Code will automatically block this request in 0:25, to avoid\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n ↑ 522 more lines`;
+  };
+  test("is found by its end and shown whole", () => {
+    pre("l1", "t1", "Bash", { command: cmd("one") });
+    pre("l1", "t2", "Bash", { command: cmd("two") }); // same start, same last line
+    expect(toolForScreen("l1", screenOf(cmd("one")))?.code).toBe(cmd("one"));
+    expect(toolForScreen("l1", screenOf(cmd("two")))?.code).toBe(cmd("two"));
+  });
+  test("two commands that look the same on screen → null, never a guess", () => {
+    pre("l2", "t1", "Bash", { command: "echo a\n" + cmd("x") });
+    pre("l2", "t2", "Bash", { command: "echo b\n" + cmd("x") });
+    expect(toolForScreen("l2", screenOf(cmd("x")))).toBeNull();
+  });
+  test("the warning under the command is kept as notes", () => {
+    expect(detectPrompt(screenOf(cmd("one")))!.notes).toEqual(["Dangerous rm operation on possibly-empty variable path: $R/*", "⚠ Claude Code will automatically block this request soon, to avoid"]);
+  });
+  test("a gigantic one keeps its start and end and says so", () => {
+    const v = describeTool("Bash", { command: "start " + "x".repeat(90_000) + " rm -rf end" });
+    expect(v.clipped).toBe(true);
+    expect(v.code!.startsWith("start ") && v.code!.endsWith("rm -rf end")).toBe(true);
+    expect(v.code!.length).toBeLessThan(41_000);
   });
 });
 

@@ -105,6 +105,8 @@ export type Prompt = {
   /** Fingerprint of what is being asked (not of the cursor): answers carry it, so a stale notification
    *  or button can never answer a different prompt that has appeared since. */
   key?: string;
+  /** Warnings Claude Code prints between the request and the question ("Dangerous rm operation on …"). */
+  notes?: string[];
   /** What exactly is being approved (from the PreToolUse hook), when known: see approval.ts. */
   tool?: import("./approval").ToolView | null;
 };
@@ -117,8 +119,25 @@ const BOX = /[│╭╮╰╯─┃┏┓┗┛━╌┆]/g;
 /** Detect a numbered selection menu (permission prompt, trust prompt…) at the bottom of the screen.
  *  AskUserQuestion forms are not menus: they're left to detectAskForm (except their review step). */
 export function detectPrompt(screen: string): Prompt | null {
-  const p = detectPromptRaw(screen);
-  return p && { ...p, key: promptKey(p) };
+  const raw = detectPromptRaw(screen);
+  if (!raw) return null;
+  const notes = steadyContext(notesAbove(screen, raw.question)).filter(Boolean);
+  const p = { ...raw, context: steadyContext(raw.context), ...(notes.length ? { notes } : {}) };
+  return { ...p, key: promptKey(p) };
+}
+/** The lines between the dashed rule that closes the request and the question. */
+function notesAbove(screen: string, question: string): string[] {
+  const lines = screen.split("\n");
+  const q = lines.findLastIndex((l) => l.includes(question));
+  const rule = lines.slice(0, Math.max(0, q)).findLastIndex((l) => /^\s*╌{10,}\s*$/.test(l));
+  return rule < 0 ? [] : lines.slice(rule + 1, q).map((l) => l.replace(BOX, " ").trim()).filter(Boolean).slice(-6);
+}
+/** Claude Code counts down above some menus ("⚠ Claude Code will automatically block this request in 0:25, to
+ *  avoid …"). The ticking time would change the prompt's key every second, so no answer would ever match, and
+ *  make the phone redraw the card on every refresh. Only the time itself is replaced. The line may be wrapped. */
+const COUNTDOWN = /(\bautomatically\s+\w+\s+this\s+request)(\s+)in\s+(?:\d+(?::\d{2})+|\d+\s?[hms]\b(?:\s?\d+\s?[ms]\b)*)/g;
+function steadyContext(context: string[]): string[] {
+  return context.join("\n").replace(COUNTDOWN, "$1$2soon").split("\n");
 }
 function detectPromptRaw(screen: string): Prompt | null {
   const form = detectAskForm(screen);

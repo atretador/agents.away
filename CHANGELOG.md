@@ -3,6 +3,14 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## Unreleased
+
+- Fix: approval prompts where Claude Code shows a countdown ("will automatically block this request in 0:25")
+  couldn't be answered from the phone: every tap said the prompt was already answered.
+- Approval cards show a long command in full, in a scrollable box, also when its start has scrolled off the
+  terminal; before, only the last few lines appeared. Claude Code's warning about the command ("Dangerous rm
+  operation on …") is shown under it, and the card keeps its scroll position when it's redrawn.
+
 ## 0.4.1 — 2026-12-21
 
 - Chat: a plan Claude Code writes for review (`~/.claude/plans/…md`, shown in full in its terminal) now appears
