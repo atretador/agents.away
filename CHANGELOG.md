@@ -3,6 +3,13 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## 0.5.0 — 2026-12-24
+
+- OpenCode: the Terminal tab shows OpenCode's own screen, like the tab of the other agents, instead of "No terminal
+  in this session". Text and keys go to it, so its menus (models, commands, …) work from the phone. The PC opens the
+  screen in the background while you look at the tab and closes it a minute after you leave; the session isn't
+  affected. The shell that was there before is behind the new **Shell** button.
+
 ## 0.4.4 — 2026-12-24
 
 - Chat: a message from another Claude Code session shows as a card with the sender's name instead of raw
