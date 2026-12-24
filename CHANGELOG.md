@@ -3,7 +3,7 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
-## Unreleased
+## 0.4.4 — 2026-12-24
 
 - Chat: a message from another Claude Code session shows as a card with the sender's name instead of raw
   `<cross-session-message …>` text in one of your own bubbles. Messages and final reports from subagents get the
