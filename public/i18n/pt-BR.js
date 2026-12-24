@@ -125,6 +125,8 @@ export default {
   "Thinking": "Raciocínio",
   "Message from another session": "Mensagem de outra sessão",
   "Message from a subagent": "Mensagem de um subagente",
+  "Conversation compacted": "Conversa compactada",
+  "Claude goes on from a summary. Tap to read it.": "O Claude continua a partir de um resumo. Toque para ler.",
   "Queued — {agent} reads this when the current step finishes": "Na fila — {agent} lê isto quando a etapa atual terminar",
   "Send now": "Enviar agora",
   "Interrupt the current step so OpenCode reads this now": "Interrompe a etapa atual para o OpenCode ler isto agora",

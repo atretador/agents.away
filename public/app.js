@@ -1149,6 +1149,14 @@ function itemEl(it, st = S.chat) {
     det.ontoggle = () => { det.open ? OPEN_THINKING.add(key) : OPEN_THINKING.delete(key); };
     d.className = "msg-think-wrap"; d.appendChild(det);
   }
+  else if (it.k === "compact") {
+    const key = "compact:" + it.ts;
+    const det = document.createElement("details"); det.className = "msg-think msg-peer"; det.open = OPEN_THINKING.has(key);
+    det.innerHTML = `<summary>${icon("archive")}<span class="peer-from"><b>${tr("Conversation compacted")}</b><small>${tr("Claude goes on from a summary. Tap to read it.")}</small></span></summary><div class="think-body msg-text">${md(it.text)}</div>`;
+    det.lastElementChild.appendChild(copyButton(it.text));
+    det.ontoggle = () => { det.open ? OPEN_THINKING.add(key) : OPEN_THINKING.delete(key); };
+    d.className = "msg-think-wrap"; d.appendChild(det);
+  }
   else if (it.k === "peer") {
     // Another session's message starts open; a subagent's (often a long final report) starts collapsed.
     const key = it.ts + ":" + it.text.length + ":" + it.text.slice(0, 40);

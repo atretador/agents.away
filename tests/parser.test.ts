@@ -106,6 +106,13 @@ describe("parseLines", () => {
     ]);
   });
 
+  test("compaction's summary is a card of its own, without the text addressed to Claude", () => {
+    const t = "This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\n<system-reminder>\nx\n</system-reminder>\n\nSummary:\n## 1. Request\n\nFix the tests.\n\nIf you need specific details from before compaction, read the transcript.\nContinue the conversation from where it left off.";
+    const items = (c: unknown) => parse(L.user(c, { isCompactSummary: true, isVisibleInTranscriptOnly: true })).map(({ ts, ...i }: any) => i);
+    expect(items(t)).toEqual([{ k: "compact", text: "## 1. Request\n\nFix the tests." }]);
+    expect(items([L.text("Another wording")])).toEqual([{ k: "compact", text: "Another wording" }]);
+  });
+
   test("other hidden lines stay hidden, and a message that only mentions the tag stays the user's", () => {
     expect(parse(L.user("meta", { isMeta: true }))).toEqual([]);
     expect(parse(L.user("why do I see <cross-session-message from=\"x\">?"))).toMatchObject([{ k: "user" }]);

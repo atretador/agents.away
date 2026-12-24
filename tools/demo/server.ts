@@ -176,6 +176,7 @@ const chats: Record<string, any[]> = {
     { k: "tool", id: "q3", name: "AskUserQuestion", summary: "Storage, Sync", detail: "{}", ts: iso(2) },
   ],
   "s-landing": [
+    { k: "compact", text: "## 1. Request\n\nRework the landing page: new copy, then the hero.\n\n## 2. Done so far\n\n- New headline and subtitle, approved.\n- Old carousel removed.", ts: iso(19) },
     { k: "user", text: "The hero feels cramped on phones. Can you rework the spacing and make the CTA stand out more?", ts: iso(18) },
     { k: "text", text: "Let me look at the current hero styles first.", ts: iso(17) },
     { k: "tool", id: "t1", name: "Read", summary: "src/components/Hero.tsx", detail: "{\n  \"file_path\": \"src/components/Hero.tsx\"\n}", ts: iso(17) },

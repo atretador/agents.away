@@ -156,6 +156,7 @@ export type Item =
   | { k: "result"; id: string; text: string; error: boolean }
   | { k: "plan"; text: string; ts?: string } // a plan file Claude Code wrote or edited (shown in full in its terminal)
   | { k: "peer"; from: string; text: string; agent: boolean; ts?: string } // a message from another session, or from a subagent (agent)
+  | { k: "compact"; text: string; ts?: string } // the summary Claude Code replaced the earlier conversation with
   | { k: "queued"; text: string; ts?: string }
   | { k: "unqueue"; text?: string; ts?: string };
 
@@ -233,6 +234,14 @@ function peerItem(text: string, origin: any): Item | null {
   return { k: "peer", from: String(name).slice(0, 120), text: clip(body, 8000), agent: origin ? !!origin.senderTaskId : m![1] !== "cross-session" };
 }
 
+/** Compaction's summary, without the sentence before it and the instructions to Claude after it. */
+function compactSummary(content: unknown): string {
+  const t = (typeof content === "string" ? content : Array.isArray(content) ? content.map((b: any) => b.text ?? "").join("\n") : "").replace(REMINDER, "");
+  const body = t.replace(/^\s*This session is being continued from [\s\S]*?\n\s*Summary:\s*\n/, "")
+    .replace(/\n\s*(?:If you need specific details from before compaction|Continue the conversation from where it left off)[\s\S]*$/, "");
+  return clip((body.trim() || t.trim()), 20000);
+}
+
 export type Parsed = { items: Item[]; title?: string };
 
 /** Parse transcript lines. With `base` (byte offset of `text`), every item gets `o` = its line's offset. */
@@ -294,6 +303,11 @@ function parseOne(o: any, items: Item[], setTitle: (t: string) => void, sidechai
       const c = o.message?.content;
       const it = peerItem(typeof c === "string" ? c : Array.isArray(c) ? c.map((b: any) => b.text ?? "").join("\n") : "", o.origin);
       if (it) items.push({ ...it, ts });
+      return;
+    }
+    if (o.type === "user" && o.isCompactSummary) {
+      const text = compactSummary(o.message?.content);
+      if (text) items.push({ k: "compact", text, ts });
       return;
     }
     if (o.type === "user" && !o.isMeta) {
