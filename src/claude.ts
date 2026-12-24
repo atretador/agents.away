@@ -18,24 +18,44 @@ export type ClaudeProc = {
 
 const SESS_DIR = join(CLAUDE_DIR, "sessions");
 const PROJ_DIR = join(CLAUDE_DIR, "projects");
+const JOBS_DIR = join(CLAUDE_DIR, "jobs");
 
+/** Live interactive Claude Code processes. A conversation moved to the background continues under a new session
+ *  id in a separate `kind: "bg"` process, while the terminal's own process keeps showing it and names it in
+ *  `parkedJobId`: such a process is listed with the background job's conversation and status, on its own tty. */
 export async function listClaudeProcs(): Promise<ClaudeProc[]> {
   const out: ClaudeProc[] = [];
   let files: string[] = [];
   try { files = readdirSync(SESS_DIR).filter((f) => /^\d+\.json$/.test(f)); } catch {}
+  const live: any[] = [], jobs = new Map<string, any>();
   for (const f of files) {
     try {
       const d = await Bun.file(join(SESS_DIR, f)).json();
-      if (d.kind && d.kind !== "interactive") continue;
+      if (!existsSync(`/proc/${d.pid}`) || !isSessionId(d.sessionId)) continue;
+      if (!d.kind || d.kind === "interactive") live.push(d);
+      else if (d.kind === "bg" && isSessionId(d.jobId)) jobs.set(d.jobId, d);
+    } catch {}
+  }
+  for (const d of live) {
+    try {
       const pid = d.pid;
-      if (!existsSync(`/proc/${pid}`) || !isSessionId(d.sessionId)) continue;
+      const c = isSessionId(d.parkedJobId) ? jobs.get(d.parkedJobId) ?? await stoppedJob(d.parkedJobId) ?? d : d;
+      const cwd = c.cwd ?? d.cwd;
       let tty: string | null = null;
       try { tty = readlinkSync(`/proc/${pid}/fd/0`); } catch {}
       if (tty && !tty.startsWith("/dev/pts")) tty = null;
-      out.push({ pid, sessionId: d.sessionId, cwd: d.cwd, name: d.name ?? basename(d.cwd), status: d.status ?? "unknown", tty, startedAt: d.startedAt ?? 0, statusUpdatedAt: d.statusUpdatedAt ?? 0 });
+      out.push({ pid, sessionId: c.sessionId, cwd, name: c.name ?? d.name ?? basename(cwd), status: c.status ?? "unknown", tty, startedAt: d.startedAt ?? 0, statusUpdatedAt: c.statusUpdatedAt ?? 0 });
     } catch {}
   }
   return out;
+}
+
+/** A background job whose process has exited: its state file still names the conversation. */
+async function stoppedJob(jobId: string) {
+  try {
+    const j = await Bun.file(join(JOBS_DIR, jobId, "state.json")).json();
+    return isSessionId(j.sessionId) ? { sessionId: j.sessionId, cwd: j.cwd, name: j.name, status: "idle", statusUpdatedAt: 0 } : null;
+  } catch { return null; }
 }
 
 /** Find the pane whose process tree contains pid (tty match is the fast path). */

@@ -67,6 +67,9 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
   live in two panes (resumed in a second terminal) appears twice: the earliest process keeps the canonical
   session id, later ones get `<id>-<pid>` (`assignSessionIds`/`aliasSession`/`canonicalSession` in claude.ts;
   `transcriptPath` resolves an alias to the shared transcript, its title is suffixed with the tmux session name).
+  A conversation moved to the background goes on under a new session id in a `kind: "bg"` process (`jobId`); the
+  terminal's process keeps its old id and gets `parkedJobId`. `listClaudeProcs` lists that terminal with the job's
+  conversation and status (`jobs/<jobId>/state.json` once the job's process has exited).
 - **Context % and subagents:** live Claude sessions carry `context {pct, tokens, size, model}` and
   `agents {total, running}` (`/api/session/:id/info` too for past ones). Subagents are never sessions of
   their own; `/api/session/:id/agents` lists them, `/api/session/:id/agent/:aid?from|before` pages a
