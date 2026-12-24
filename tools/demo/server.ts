@@ -185,6 +185,8 @@ const chats: Record<string, any[]> = {
     { k: "tool", id: "t3", name: "Bash", summary: "npm run build", detail: "{\n  \"command\": \"npm run build\"\n}", ts: iso(14) },
     { k: "result", id: "t3", text: "✓ built in 2.41s", error: false },
     { k: "text", text: "Done. Here's what changed in the hero:\n\n- **Spacing:** vertical padding now scales with the viewport (`clamp(48px, 9vw, 120px)`), so phones get breathing room without a giant gap on desktop.\n- **Headline:** max width of 14ch, so it wraps into two balanced lines.\n- **CTA:** solid accent button, 48px tall, with the secondary link moved below it.\n\nI sent a screenshot to your phone for review.", ts: iso(5) },
+    { k: "peer", from: "Explore", agent: true, text: "**Two other pages** use the old hero spacing:\n\n- `pricing.astro`\n- `about.astro`", ts: iso(6) },
+    { k: "peer", from: "Fix flaky checkout tests", agent: false, text: "I'm about to push to `main`. It only touches `tests/e2e/**`, so your hero changes aren't affected.\nNo reply needed.", ts: iso(5) },
     { k: "user", text: "Looks great, ship it 🚀", ts: iso(4) },
     { k: "text", text: "Committed as `feat(hero): roomier mobile layout and stronger CTA` and pushed to `main`.", ts: iso(4) },
   ],

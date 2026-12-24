@@ -1073,6 +1073,7 @@ function renderWaits(el) {
     : `<div class="w-h">${tr("Waiting for a background task or a new message")}</div>`;
 }
 const OPEN_THINKING = new Set();
+const PEER_OPEN = new Map(); // messages from other sessions/subagents this phone opened or closed
 /** Copy to the clipboard, falling back to a temporary textarea where the async API is unavailable (insecure contexts, some WebViews). */
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch {}
@@ -1143,6 +1144,15 @@ function itemEl(it, st = S.chat) {
     const words = it.text.split(/\s+/).length;
     det.innerHTML = `<summary>${icon("sparkle")}<span>${tr("Thinking")}</span><span class="muted">${trn(words, "{n} word", "{n} words")}</span></summary><div class="think-body">${md(it.text)}</div>`;
     det.ontoggle = () => { det.open ? OPEN_THINKING.add(key) : OPEN_THINKING.delete(key); };
+    d.className = "msg-think-wrap"; d.appendChild(det);
+  }
+  else if (it.k === "peer") {
+    // Another session's message starts open; a subagent's (often a long final report) starts collapsed.
+    const key = it.ts + ":" + it.text.length + ":" + it.text.slice(0, 40);
+    const det = document.createElement("details"); det.className = "msg-think msg-peer"; det.open = PEER_OPEN.get(key) ?? !it.agent;
+    det.innerHTML = `<summary>${icon(it.agent ? "agents" : "chat")}<span class="peer-from"><small>${it.agent ? tr("Message from a subagent") : tr("Message from another session")}</small>${it.from ? `<b>${esc(it.from)}</b>` : ""}</span></summary><div class="think-body msg-text">${md(it.text)}</div>`;
+    det.lastElementChild.appendChild(copyButton(it.text));
+    det.ontoggle = () => PEER_OPEN.set(key, det.open);
     d.className = "msg-think-wrap"; d.appendChild(det);
   }
   else if (it.k === "plan") {
@@ -1286,7 +1296,7 @@ function renderChatItems(st, items, { reset = false, start = 0, current = false 
   const { frag, results } = build(items, st);
   chat.insertBefore(frag, st.queue);
   for (const r of results) applyResult(r, st);
-  const has = chat.querySelector(".msg-user, .msg-text, .tool, .tool-with-img, .msg-cmd");
+  const has = chat.querySelector(".msg-user, .msg-text, .msg-peer, .tool, .tool-with-img, .msg-cmd");
   chat.querySelector(".nomsg")?.remove();
   if (!has) chat.insertAdjacentHTML("afterbegin", `<div class="muted nomsg" style="text-align:center;padding:30px">${tr("No messages yet")}</div>`);
   const older = chat.querySelector(".older");

@@ -123,6 +123,8 @@ export default {
   "Waiting for": "Aguardando",
   "Waiting for a background task or a new message": "Aguardando uma tarefa em segundo plano ou uma nova mensagem",
   "Thinking": "Raciocínio",
+  "Message from another session": "Mensagem de outra sessão",
+  "Message from a subagent": "Mensagem de um subagente",
   "Queued — {agent} reads this when the current step finishes": "Na fila — {agent} lê isto quando a etapa atual terminar",
   "Send now": "Enviar agora",
   "Interrupt the current step so OpenCode reads this now": "Interrompe a etapa atual para o OpenCode ler isto agora",

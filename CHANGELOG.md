@@ -3,6 +3,13 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## Unreleased
+
+- Chat: a message from another Claude Code session shows as a card with the sender's name instead of raw
+  `<cross-session-message …>` text in one of your own bubbles. Messages and final reports from subagents get the
+  same card, collapsed. Messages that arrive while a session is idle, missing from the chat until now, show too.
+- Chat: the tool row for a message Claude sends to another session or a subagent shows what it's about.
+
 ## 0.4.3 — 2026-12-24
 
 - Fix: after a Claude Code conversation was moved to the background, its chat, status and context % on the phone

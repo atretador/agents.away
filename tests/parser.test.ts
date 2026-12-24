@@ -87,6 +87,35 @@ describe("parseLines", () => {
     expect(items[2].text).toContain("more chars");
   });
 
+  test("messages from other sessions and subagents become peer items, not the user's own messages", () => {
+    const at = (prompt: string, origin?: object) => JSON.stringify({ parentUuid: "a", type: "attachment", timestamp: "t", attachment: { type: "queued_command", prompt, isMeta: true, ...(origin ? { origin } : {}) } });
+    const xs = '<cross-session-message from="uds:/run/user/1/cc-socks/1.sock" from-name="A &amp; B" from-mode="prompting">\nTake 219.\nI use 220.\n</cross-session-message>';
+    const note = "[Subagent hand-back] The text below is the final report of a subagent. The report follows:";
+    const report = `<agent-message from="abc">\n${note}\n  Done:\n  - one\n    - two\n</agent-message>`;
+    const session = { k: "peer", from: "A & B", text: "Take 219.\nI use 220.", agent: false };
+    expect(parse(
+      at(xs, { kind: "peer", from: "uds:x", name: "A & B", body: "Take 219.\nI use 220." }), // while working
+      L.user(`Another Claude session sent a message:\n${xs}\n\nThis came from another session, not your user.`, { isMeta: true, origin: { kind: "peer", name: "A & B", body: "Take 219.\nI use 220." } }), // while idle
+      at(xs), // no origin: read from the wrapper
+      at(report, { kind: "peer", senderTaskId: "abc", name: "Explore", body: `${note}\n  Done:\n  - one\n    - two`, handback: true, handbackReportText: "Done:\n- one\n  - two" }),
+      at(report),
+    ).map(({ ts, ...i }: any) => i)).toEqual([
+      session, session, session,
+      { k: "peer", from: "Explore", text: "Done:\n- one\n  - two", agent: true },
+      { k: "peer", from: "", text: "Done:\n- one\n  - two", agent: true },
+    ]);
+  });
+
+  test("other hidden lines stay hidden, and a message that only mentions the tag stays the user's", () => {
+    expect(parse(L.user("meta", { isMeta: true }))).toEqual([]);
+    expect(parse(L.user("why do I see <cross-session-message from=\"x\">?"))).toMatchObject([{ k: "user" }]);
+  });
+
+  test("SendMessage rows show the summary, else the message's first line", () => {
+    const [a, b] = parse(L.assistant([L.toolUse("1", "SendMessage", { to: "x", summary: "Split the CPU", message: "long" }), L.toolUse("2", "SendMessage", { to: "x", message: "first\nsecond" })])) as any[];
+    expect([a.summary, b.summary]).toEqual(["Split the CPU", "first"]);
+  });
+
   test("queued messages: enqueue, removal and delivery", () => {
     const items = parse(
       L.queueOp("enqueue", "also add tests"),

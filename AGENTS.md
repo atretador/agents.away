@@ -78,6 +78,10 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
   and ai-title lines are parsed. Every item carries its byte offset `o`, so the client can resume and
   page backwards (`older`). Keep results clipped (`1500` chars) because payload size is what makes
   session switching feel fast.
+- **Messages from other sessions and subagents** (`peerItem` in claude.ts) become `peer {from, text, agent}` items.
+  They arrive as a `queued_command` attachment (mid-turn) or an `isMeta` user line (idle), both with
+  `origin {kind: "peer", name, body, senderTaskId?, handbackReportText?}`; the `<cross-session-message>` /
+  `<agent-message>` wrapper is only parsed when there is no `origin`.
 - **WebSocket protocol** (client → server): `watch {id, chat, term, from}`, `peek`, `older`,
   `visible`, `ping`, `listen` (Android app: receive notifications). Server → client: `notify` (to listeners), `sessions`, `reviews`, `build` (triggers a client reload when
   the server's build id changes), `chat {reset|items, start, end}`, `older`, `term`, `queue`.

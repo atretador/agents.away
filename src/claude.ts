@@ -155,6 +155,7 @@ export type Item =
   | { k: "tool"; id: string; name: string; summary: string; detail: string; ts?: string; until?: number } // until: a timed wait ends (ms)
   | { k: "result"; id: string; text: string; error: boolean }
   | { k: "plan"; text: string; ts?: string } // a plan file Claude Code wrote or edited (shown in full in its terminal)
+  | { k: "peer"; from: string; text: string; agent: boolean; ts?: string } // a message from another session, or from a subagent (agent)
   | { k: "queued"; text: string; ts?: string }
   | { k: "unqueue"; text?: string; ts?: string };
 
@@ -187,6 +188,7 @@ function toolSummary(name: string, input: any): string {
   if (name === "Yield") return "Waiting for background work";
   if (name === "ScheduleWakeup") return String(input?.reason ?? "Waiting");
   if (!input || typeof input !== "object") return "";
+  if (name === "SendMessage") return String(input.summary || (typeof input.message === "string" ? input.message : "")).trim().split("\n")[0].slice(0, 200);
   const pick = input.description || input.command || input.file_path || input.path || input.pattern || input.url || input.query || input.prompt || input.skill || input.subject;
   if (name === "Bash" && input.command) return input.description ? `${input.description}` : String(input.command).split("\n")[0];
   if (typeof pick === "string") return pick.split("\n")[0].slice(0, 200);
@@ -210,6 +212,25 @@ function userText(s: string): Item | null {
   }
   if (/^<(local-command|bash-|task-notification|command-message)/.test(s)) return null;
   return { k: "user", text: s };
+}
+
+const PEER = /^(?:Another Claude session sent a message:\s*)?<(cross-session|agent|teammate)-message\b([^>]*)>\n?([\s\S]*?)\n?<\/\1-message>/;
+const unescapeXml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&");
+
+/** A message another session or a subagent sent with SendMessage, or a subagent's final report. The line's `origin`
+ *  has the sender's name and the bare text; without it, they're read from the XML wrapper Claude Code puts around
+ *  the message (and, for a report, from under the note and indentation it adds). */
+function peerItem(text: string, origin: any): Item | null {
+  if (origin && origin.kind !== "peer") return null;
+  const m = text.replace(REMINDER, "").trim().match(PEER);
+  if (!origin && !m) return null;
+  let body = origin?.handbackReportText || origin?.body || m?.[3] || "";
+  const report = String(body).match(/^\[Subagent hand-back\][^\n]*\n([\s\S]*)$/);
+  if (report) body = report[1].replace(/^ {2}/gm, "");
+  body = String(body).trim();
+  if (!body) return null;
+  const name = origin?.name || unescapeXml(m?.[2].match(/\bfrom-name="([^"]*)"/)?.[1] ?? "");
+  return { k: "peer", from: String(name).slice(0, 120), text: clip(body, 8000), agent: origin ? !!origin.senderTaskId : m![1] !== "cross-session" };
 }
 
 export type Parsed = { items: Item[]; title?: string };
@@ -265,7 +286,13 @@ function parseOne(o: any, items: Item[], setTitle: (t: string) => void, sidechai
     if (o.type === "attachment" && o.attachment?.type === "queued_command") {
       const pr = o.attachment.prompt;
       const t = typeof pr === "string" ? pr : Array.isArray(pr) ? pr.filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n") : "";
-      const it = userText(t);
+      const it = peerItem(t, o.attachment.origin) ?? userText(t);
+      if (it) items.push({ ...it, ts });
+      return;
+    }
+    if (o.type === "user" && o.origin?.kind === "peer") { // delivered while the session was idle: an isMeta line
+      const c = o.message?.content;
+      const it = peerItem(typeof c === "string" ? c : Array.isArray(c) ? c.map((b: any) => b.text ?? "").join("\n") : "", o.origin);
       if (it) items.push({ ...it, ts });
       return;
     }
