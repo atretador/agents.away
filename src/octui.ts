@@ -19,15 +19,19 @@ export const viewerPane = (id: string) => `=${viewerName(id)}:`;
 const usedAt = new Map<string, number>(); // session id → last time a phone looked at or typed into its viewer
 const starting = new Map<string, Promise<void>>();
 
-/** Make sure the viewer runs. Resolves once its tmux session exists; OpenCode draws a moment later. */
-export function openViewer(id: string, cwd: string): Promise<void> {
+async function startOpenCode(id: string, cwd: string) {
+  if (!Bun.which("opencode")) throw new Error("The opencode command isn't on this PC's PATH");
+  await newSession(existsSync(cwd) ? cwd : HOME, viewerName(id), ["--session", id], "opencode", [VIEW_COLS, VIEW_ROWS]);
+}
+
+/** Make sure the viewer runs. Resolves once its tmux session exists; OpenCode draws a moment later.
+ *  `start` creates that session (the tests have no OpenCode). */
+export function openViewer(id: string, cwd: string, start = startOpenCode): Promise<void> {
   usedAt.set(id, Date.now());
   let p = starting.get(id);
   if (!p) {
     p = (async () => {
-      if (await sessionExists(viewerName(id))) return;
-      if (!Bun.which("opencode")) throw new Error("The opencode command isn't on this PC's PATH");
-      await newSession(existsSync(cwd) ? cwd : HOME, viewerName(id), ["--session", id], "opencode", [VIEW_COLS, VIEW_ROWS]);
+      if (!(await sessionExists(viewerName(id)))) await start(id, cwd);
     })().finally(() => starting.delete(id));
     starting.set(id, p);
   }
