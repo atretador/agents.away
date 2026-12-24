@@ -518,7 +518,7 @@ function cur() { return S.sessions.find((s) => s.id === S.view?.id); }
 
 function watch(id) {
   const from = S.mode === "chat" && S.chat?.id === id ? S.chat.end : 0;
-  send({ type: "watch", id, chat: S.mode === "chat", term: S.mode === "term", from });
+  send({ type: "watch", id, chat: S.mode === "chat", term: S.mode === "term", shell: S.ocShell, from });
 }
 const HOME_VIEW = "home";
 
@@ -562,6 +562,7 @@ window.visualViewport?.addEventListener("resize", fitDock);
 function renderSession(id) {
   S.chat = S.chatCache.get(id) ?? newChatState(id);
   cacheChat(S.chat);
+  S.ocShell = false;
   app.innerHTML = `
     <div class="top">
     <header class="bar">
@@ -680,12 +681,14 @@ function setMode(mode, initial = false) {
   } else {
     body.innerHTML = `<div class="term-wrap" id="termwrap"><pre class="term ${S.termWrap ? "wrap" : ""}" id="term"></pre></div>
       <div class="term-tools">
+        ${cur()?.kind === "opencode" || S.view.id.startsWith("ses_") ? `<button id="t-shell" class="${S.ocShell ? "on" : ""}">${tr("Shell")}</button>` : ""}
         <button id="t-minus" aria-label="${tr("Smaller text")}">A−</button>
         <button id="t-plus" aria-label="${tr("Larger text")}">A+</button>
         <button id="t-fit" class="${prefs.termFit ? "on" : ""}" aria-label="${tr("Fit width")}">${icon("fit")}</button>
         <button id="t-wrap" class="${S.termWrap ? "on" : ""}" aria-label="${tr("Wrap lines")}">${icon("wrap")}</button>
       </div>`;
     $("#t-wrap").onclick = toggleWrap;
+    if ($("#t-shell")) $("#t-shell").onclick = () => { S.ocShell = !S.ocShell; S.ocTermCols = 0; setMode("term"); toast(S.ocShell ? tr("A shell in the session's folder") : tr("OpenCode's screen")); };
     $("#t-fit").onclick = () => { prefs.termFit = !prefs.termFit; savePrefs(); $("#t-fit").classList.toggle("on", prefs.termFit); applyTermSize(); toast(prefs.termFit ? tr("Fitting the terminal to the screen") : tr("Text size {size}px", { size: prefs.termSize })); };
     $("#t-minus").onclick = () => bumpTerm(-1);
     $("#t-plus").onclick = () => bumpTerm(1);
@@ -820,7 +823,7 @@ function renderDock(s) {
   const dock = $("#dock");
   requestAnimationFrame(fitDock); // once the header and the card are drawn
   const ocTerm = s.kind === "opencode" && S.mode === "term"; // OpenCode Terminal tab: the composer types into its terminal
-  const key = JSON.stringify([s.id, s.canReply, s.prompt, s.ask, s.attention?.message, S.keysOpen, ocTerm, s.canBackground]);
+  const key = JSON.stringify([s.id, s.canReply, s.prompt, s.ask, s.attention?.message, S.keysOpen, ocTerm, ocTerm && S.ocShell, s.canBackground]);
   if (key === lastDockKey && dock.childElementCount) return;
   // Typing an "Other" answer: don't redraw (the keyboard would close) unless the question itself changed.
   const typing = document.activeElement?.classList.contains("ask-other") && dock.contains(document.activeElement);
@@ -882,7 +885,7 @@ function renderDock(s) {
   $("#palbtn") && ($("#palbtn").onclick = () => openPalette(s));
   dock.querySelectorAll("[data-key]").forEach((b) => (b.onclick = async () => {
     vibrate(6);
-    try { await api(`/api/session/${s.id}/keys`, { keys: [b.dataset.key], ...(ocTerm ? { term: true } : {}) }); } catch (e) { toast(e.message, true); }
+    try { await api(`/api/session/${s.id}/keys`, { keys: [b.dataset.key], ...(ocTerm ? { term: true, shell: S.ocShell } : {}) }); } catch (e) { toast(e.message, true); }
   }));
   const ta = $("#msg");
   if (!ta) return;
@@ -955,7 +958,7 @@ function renderDock(s) {
     }
     sb.disabled = true; vibrate();
     try {
-      await api(`/api/session/${s.id}/text`, { text, ...(ocTerm ? { term: true } : {}) });
+      await api(`/api/session/${s.id}/text`, { text, ...(ocTerm ? { term: true, shell: S.ocShell } : {}) });
       ta.value = ""; delete S.drafts[s.id]; atts.length = 0; drawAtts(); grow();
       // Busy session: show it as queued right away (the transcript can lag while Claude is streaming).
       const live = S.sessions.find((x) => x.id === s.id);
@@ -1389,11 +1392,18 @@ function toggleWrap() {
   toast(S.termWrap ? tr("Wrapping long lines") : tr("Original layout — scroll sideways"));
 }
 
-// ───────── OpenCode: Terminal tab = the session's own terminal (OpenCode's persistent PTY) ─────────
+// ───────── OpenCode: Terminal tab = OpenCode's screen, or with S.ocShell the session's shell (its persistent PTY) ─────────
 function renderOcTerm(m) {
   const pre = $("#term");
   if (!pre) return;
   const wrap = $("#termwrap");
+  if ((m.oc.view === "screen") === S.ocShell) return; // sent before the switch
+  if (m.oc.starting || (m.oc.view === "screen" && m.oc.error)) {
+    wrap.querySelector(".term-empty")?.remove();
+    pre.innerHTML = ""; pre.dataset.init = "";
+    wrap.insertAdjacentHTML("afterbegin", `<div class="empty term-empty"><b>${m.oc.error ? tr("Couldn't open OpenCode's screen") : tr("Opening OpenCode's screen…")}</b>${m.oc.error ? esc(m.oc.error) : ""}</div>`);
+    return;
+  }
   if (m.oc.none) {
     S.ocTermCols = 0;
     wrap.querySelector(".term-empty")?.remove();

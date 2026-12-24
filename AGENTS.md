@@ -39,6 +39,7 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
 | `src/claude.ts` | Claude Code discovery (`~/.claude/sessions/*.json`), pid→tty→tmux pane matching, transcript JSONL parsing into chat items |
 | `src/tmux.ts` | tmux wrapper: list panes, capture, send keys/text (bracketed paste), prompt/menu detection, new sessions |
 | `src/opencode.ts` | OpenCode HTTP API client (sessions, messages, prompt, permissions, question forms, context %, child-session subagents, session terminals, SSE events, model catalog + recent models) |
+| `src/octui.ts` | OpenCode's screen for the Terminal tab: a hidden tmux session per watched OpenCode session, closed when idle |
 | `src/reviews.ts` | Image reviews: storage, long-poll waiters |
 | `src/images.ts` | WebP variants (360/800/1600) with an on-disk cache |
 | `src/extras.ts` | Per-session prefs (name/pin/mute), git changes, transcript search (ripgrep) |
@@ -82,7 +83,7 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
   They arrive as a `queued_command` attachment (mid-turn) or an `isMeta` user line (idle), both with
   `origin {kind: "peer", name, body, senderTaskId?, handbackReportText?}`; the `<cross-session-message>` /
   `<agent-message>` wrapper is only parsed when there is no `origin`.
-- **WebSocket protocol** (client → server): `watch {id, chat, term, from}`, `peek`, `older`,
+- **WebSocket protocol** (client → server): `watch {id, chat, term, shell, from}`, `peek`, `older`,
   `visible`, `ping`, `listen` (Android app: receive notifications). Server → client: `notify` (to listeners), `sessions`, `reviews`, `build` (triggers a client reload when
   the server's build id changes), `chat {reset|items, start, end}`, `older`, `term`, `queue`.
 - **Answering prompts:** re-capture the pane and verify the menu is still there before sending keys.
@@ -175,7 +176,11 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
     `/api/session/active`, linked to the parent's `subagent` tool call via `state.metadata.sessionID`;
     `/api/session/:id/agent/:childId?from=N&sig=H` resends everything (`reset`) when the hash of the
     phone's first N items no longer matches.
-  - *Terminal tab*: the session's persistent PTYs (experimental `/api/experimental/session/:id/terminal`,
+  - *Terminal tab*: OpenCode's own screen (`src/octui.ts`). While a phone looks, `opencode --session <id>` (a second
+    client of the same server) runs in the hidden tmux session `ocview-<id>` on our socket; `ocScreenSync` captures it
+    each tick, input with `term: true` goes there, and `closeIdleViewers` ends it after a minute without a watcher.
+    `refresh()` and `agents-away attach` skip these sessions.
+  - *Shell* (`watch {shell: true}`, `shell: true` on input): the session's persistent PTYs (experimental `/api/experimental/session/:id/terminal`,
     the newest running one). Output = `persistent-pty/:id/snapshot` checkpoint with only SGR kept,
     ~1×/s while the tab is open; input (`term: true` on `/text` and `/keys`) attaches to
     `persistent-pty/:id/connect` (WebSocket, Basic auth), sends the bytes and detaches.

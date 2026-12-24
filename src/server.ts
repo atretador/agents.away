@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs";
 const UPLOAD_DIR = join(DATA_DIR, "uploads");
 mkdirSync(UPLOAD_DIR, { recursive: true });
 import { canBackground, detectBtw, type Btw } from "./tmux";
+import { closeIdleViewers, isViewer, openViewer, viewerPane, VIEW_COLS } from "./octui";
 import { tmux, listPanes, capture, detectPrompt, sendKeys, sendText, chooseOption, newSession, sessionExists, type Prompt } from "./tmux";
 import {
   listClaudeProcs, matchPane, ttyLastInput, transcriptPath, readTail, readRange, fileSize, parseLines,
@@ -137,7 +138,8 @@ function hs(id: string) {
 
 let lastSnapshot = "";
 async function refresh() {
-  const [panes, claudeProcs] = await Promise.all([listPanes(), listClaudeProcs()]);
+  const [allPanes, claudeProcs] = await Promise.all([listPanes(), listClaudeProcs()]);
+  const panes = allPanes.filter((p) => !isViewer(p.session)); // the Terminal tab's own OpenCode screens (octui.ts)
   const procs = [...claudeProcs, ...listPiProcs(), ...listCodexProcs()];
   const seen = new Set<string>();
   // One conversation can be live in several panes at once (resumed in a second terminal): each process
@@ -499,7 +501,7 @@ async function deliverReview(r: R.Review) {
 
 // ───────────────────────── websocket ─────────────────────────
 
-type OcWatch = { sigs: string[]; dirty: boolean; lastPoll: number; queue: string; busy: boolean; termAt?: number; termBusy?: boolean };
+type OcWatch = { sigs: string[]; dirty: boolean; lastPoll: number; queue: string; busy: boolean; termAt?: number; termBusy?: boolean; shell?: boolean };
 type WsData = { deviceKey?: string; watch: { id: string; chat: boolean; term: boolean; offset: number; lastTerm: string; pendingShown?: boolean; oc?: OcWatch } | null; visible: boolean; listen?: boolean };
 
 const isOc = (id: string) => sessions.get(id)?.kind === "opencode" || id.startsWith("ses_");
@@ -527,7 +529,27 @@ async function ocSync(ws: ServerWebSocket<WsData>, id: string, reset: boolean) {
     w.oc.busy = false; w.oc.dirty = false; w.oc.lastPoll = Date.now();
   }
 }
-/** Terminal tab of an OpenCode session: its newest persistent PTY (OpenCode's own terminal panel), ~1×/s. */
+/** Terminal tab of an OpenCode session: OpenCode's own screen, from a viewer started for it (octui.ts). */
+async function ocScreenSync(ws: ServerWebSocket<WsData>, id: string) {
+  const w = ws.data.watch, cwd = sessionFor(id)?.cwd;
+  if (!w?.oc || w.oc.termBusy || !cwd || Date.now() < (w.oc.termAt ?? 0)) return;
+  w.oc.termBusy = true;
+  let msg: object;
+  try {
+    await openViewer(id, cwd);
+    const screen = await capture(TMUX_SOCKET, viewerPane(id), { ansi: true });
+    msg = screen?.trim() ? { type: "term", id, screen, oc: { view: "screen", cols: VIEW_COLS } } : { type: "term", id, screen: "", oc: { view: "screen", starting: true } };
+  } catch (e: any) {
+    msg = { type: "term", id, screen: "", oc: { view: "screen", error: e.message } };
+    w.oc.termAt = Date.now() + 5000; // try again, but not on every tick
+  }
+  w.oc.termBusy = false;
+  const s = JSON.stringify(msg);
+  if (ws.data.watch === w && !w.oc.shell && s !== w.lastTerm) { w.lastTerm = s; ws.send(s); }
+}
+setInterval(() => closeIdleViewers().catch((e) => console.error("viewers", e)), 15_000);
+
+/** Its shell: the session's newest persistent PTY (OpenCode's own terminal panel), ~1×/s. */
 async function ocTermSync(ws: ServerWebSocket<WsData>, id: string) {
   const w = ws.data.watch;
   if (!w?.oc || w.oc.termBusy || Date.now() - (w.oc.termAt ?? 0) < 1000) return;
@@ -644,7 +666,7 @@ async function tickWatchers() {
     }
     if (w.oc) {
       if (w.chat && (w.oc.dirty || Date.now() - w.oc.lastPoll > 4000)) ocSync(ws, w.id, false);
-      if (w.term) ocTermSync(ws, w.id);
+      if (w.term) (w.oc.shell ? ocTermSync : ocScreenSync)(ws, w.id);
       continue;
     }
     if (w.term && s?.tmux) {
@@ -767,7 +789,13 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
     const b = await body();
     try {
       if (b.term && (mm[2] === "text" || mm[2] === "keys")) {
-        // Terminal tab: type into the session's OpenCode terminal instead of prompting the agent.
+        if (!b.shell) { // Terminal tab: type into OpenCode's screen, like in the other agents' terminals
+          await openViewer(s.id, s.cwd);
+          if (mm[2] === "text") await sendText(TMUX_SOCKET, viewerPane(s.id), String(b.text ?? ""), b.submit !== false);
+          else await sendKeys(TMUX_SOCKET, viewerPane(s.id), Array.isArray(b.keys) ? b.keys.map(String) : []);
+          return json({ ok: true });
+        }
+        // Its shell: type into the session's OpenCode terminal.
         const t = await OC.terminal(s.id);
         if (!t || t.status !== "running") return err("No terminal is open for this session", 409);
         const data = mm[2] === "text" ? String(b.text ?? "") + (b.submit !== false ? "\r" : "") : (Array.isArray(b.keys) ? b.keys.map((k: unknown) => OC.termKey(String(k))).join("") : "");
@@ -1300,6 +1328,7 @@ Bun.serve<WsData>({
       if (m.type === "watch") {
         if (!m.id) { ws.data.watch = null; return; }
         startWatch(ws, String(m.id), !!m.chat, !!m.term, Number(m.from) || 0);
+        if (ws.data.watch?.oc) ws.data.watch.oc.shell = !!m.shell;
       } else if (m.type === "peek" && m.id) {
         const id = String(m.id);
         if (isOc(id)) OC.messages(id, 80).then((items) => ws.send(JSON.stringify({ type: "chat", id, reset: true, peek: true, items, start: 0, end: items.length || 1 }))).catch(() => {});

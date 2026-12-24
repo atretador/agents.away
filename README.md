@@ -297,8 +297,9 @@ interrupt, answer permission requests and question forms (or dismiss them), see 
 % and subagents (child sessions, read-only), read thinking models' reasoning (collapsed "Thinking"
 blocks), and start new OpenCode sessions with a model, variant
 and agent of your choice (it defaults to the model you used last; recent models are one tap). The
-Terminal tab shows the session's own OpenCode terminal (or opens one) and the composer types into
-it there. Not yet supported: search.
+Terminal tab shows OpenCode's own screen, like the other agents' (the PC opens it in the background
+while you look), and the composer types into it; **Shell** there switches to a shell in the session's
+folder. Not yet supported: search.
 
 <table>
   <tr>

@@ -453,7 +453,7 @@ async function attach(args: string[]) {
   const rows = ls.stdout.toString().trim().split("\n").filter(Boolean).map((l) => {
     const [name, att, cwd] = l.split("\t");
     return { name, attached: att !== "0", cwd: cwd.replace(homedir(), "~") };
-  });
+  }).filter((r) => !r.name.startsWith("ocview-")); // the phone's views of OpenCode sessions (src/octui.ts)
   if (!rows.length) { console.log("No Agents Away sessions running."); return; }
   let target = args[0];
   if (target && !rows.some((r) => r.name === target)) {
