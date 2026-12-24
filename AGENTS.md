@@ -186,6 +186,12 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
     `persistent-pty/:id/connect` (WebSocket, Basic auth), sends the bytes and detaches.
   - *Recent models*: OpenCode's `~/.local/state/opencode/model.json` (`recent`, `variant`), merged with
     the phone's picks (`prefs.oc.recent`) in the new-session sheet.
+  - *Mode switching*: `POST /api/session/:id/agent {agent}` switches the agent from the next turn (what Tab
+    cycles in the TUI); the phone's mode chip/menu calls our `POST /api/session/:id/agent`, which validates the
+    id against `GET /api/agent` (visible `primary`/`all` agents only — `switchableAgents` in `opencode.ts`, also
+    what the new-session catalog lists). A session that never picked an agent reports none, so `listSessions`
+    resolves its effective agent from its recent messages (`lastUsedAgent`); switches made in the TUI arrive as
+    `session.agent.selected` events.
 - **Translations:** every user-facing string in `app.js` goes through `tr("English text", {vars})` or
   `trn(n, "{n} file", "{n} files")` from `public/i18n.js`, always with a string literal (the English text is the
   key). Add the same key to `public/i18n/es.js` and `public/i18n/pt-BR.js`: `tests/i18n.test.ts` fails on a

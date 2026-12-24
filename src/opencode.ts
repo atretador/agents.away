@@ -130,6 +130,7 @@ export async function listSessions(maxIdleAgeMs = 8 * 3600_000, max = 10): Promi
     try { s.permissions = (await oc("GET", `/api/session/${s.id}/permission`))?.data ?? []; } catch {}
     await Promise.all(s.permissions.map(async (p: any) => { p.tool = await permissionTool(s.id, s.cwd, p); }));
     [s.forms, s.context, s.agents] = await Promise.all([forms(s.id), contextUsage(s.id, s.updated), agentCounts(s.id, running)]);
+    if (!s.agent) s.agent = (await lastUsedAgent(s.id, s.updated)) ?? undefined;
   }));
   return out;
 }
@@ -221,6 +222,54 @@ export async function createSession(cwd: string, opts: { model?: string; variant
   return id as string;
 }
 
+// ───────── session modes: OpenCode's primary agents (build, plan, any custom primary) ─────────
+// Subagents (mode "subagent") are invoked with @mentions, never switched to; hidden ones (title, summary,
+// compaction) are internal. Mode "all" agents can be switched to as well as mentioned.
+export function switchableAgents(list: any[]) {
+  const seen = new Set<string>();
+  const out: { id: string; name: string; description: string }[] = [];
+  for (const a of list ?? []) {
+    const id = a?.id ?? a?.name;
+    if (!id || a.hidden || (a.mode !== "primary" && a.mode !== "all") || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id: String(id), name: String(a.name ?? id), description: String(a.description ?? "") });
+  }
+  return out;
+}
+
+export async function primaryAgents() {
+  const r = await oc("GET", "/api/agent");
+  return switchableAgents(r?.data ?? r ?? []);
+}
+
+/** Switch the agent a session's next turns run with (what Tab cycles in the TUI). */
+export async function switchAgent(id: string, agent: string) {
+  const list = await primaryAgents();
+  if (!list.some((a) => a.id === agent)) throw new Error(`No such OpenCode agent: ${agent}`);
+  return oc("POST", `/api/session/${id}/agent`, { agent });
+}
+
+/** The agent of the newest message that carries one (assistant turns and agent-switched markers do). */
+export function pickAgent(messages: any[]): string | null {
+  for (const m of messages ?? []) if (m?.agent) return String(m.agent);
+  return null;
+}
+
+const agentCache = new Map<string, { updated: number; agent: string | null }>();
+/** A session with no agent selected reports none, but its turns still run under one (the default agent,
+ *  or a custom `default_agent`): read it off its recent messages, cached per `updated` like the context %. */
+export async function lastUsedAgent(id: string, updated = 0): Promise<string | null> {
+  const c = agentCache.get(id);
+  if (c && updated && c.updated === updated) return c.agent;
+  let agent = c?.agent ?? null;
+  try {
+    const r = await oc("GET", `/api/session/${id}/message`, undefined, { limit: "8", order: "desc" });
+    agent = pickAgent(r?.data ?? []) ?? agent;
+  } catch { return c?.agent ?? null; }
+  agentCache.set(id, { updated, agent });
+  return agent;
+}
+
 let catalogCache: { at: number; data: any } | null = null;
 export async function catalog() {
   if (catalogCache && Date.now() - catalogCache.at < 5 * 60_000) return catalogCache.data;
@@ -232,7 +281,7 @@ export async function catalog() {
     models: (models?.data ?? models ?? []).filter((m: any) => m.type === "chat" || !m.type).map((m: any) => ({
       ref: `${m.providerID}/${m.id}`, name: m.name ?? m.id, provider: m.providerID, variants: (m.variants ?? []).map((v: any) => v.id),
     })),
-    agents: (agents?.data ?? agents ?? []).filter((a: any) => a.mode === "primary" && a.description).map((a: any) => ({ id: a.id ?? a.name, description: a.description })),
+    agents: switchableAgents(agents?.data ?? agents ?? []),
     defaultModel: def?.data ? `${def.data.providerID}/${def.data.id}` : null,
   };
   catalogCache = { at: Date.now(), data };
@@ -242,7 +291,7 @@ export async function catalog() {
 // ───────── live events ─────────
 /** Subscribe to the server's event stream; reconnects forever. Calls onEvent(type, data). */
 export function subscribe(onEvent: (type: string, data: any) => void) {
-  const types = ["permission.asked", "permission.replied", "session.idle", "session.status", "session.execution.started",
+  const types = ["permission.asked", "permission.replied", "session.idle", "session.status", "session.agent.selected", "session.execution.started",
     "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.inbox.enqueued",
     "session.inbox.delivered", "session.inbox.cancelled", "session.text.ended", "session.tool.success", "session.tool.failed",
     "session.tool.called", "session.created", "session.renamed", "form.created", "form.replied", "form.cancelled"];

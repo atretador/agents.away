@@ -295,7 +295,8 @@ If [OpenCode](https://opencode.ai) is installed, its sessions appear in the app 
 background server is running (`opencode service start`, or just use OpenCode). You can read, reply,
 interrupt, answer permission requests and question forms (or dismiss them), see the context-window
 % and subagents (child sessions, read-only), read thinking models' reasoning (collapsed "Thinking"
-blocks), and start new OpenCode sessions with a model, variant
+blocks), switch the session's mode mid-conversation (Build, Plan, or any custom primary agent —
+the mode chip in the header, like Tab in the TUI), and start new OpenCode sessions with a model, variant
 and agent of your choice (it defaults to the model you used last; recent models are one tap). The
 Terminal tab shows OpenCode's own screen, like the other agents' (the PC opens it in the background
 while you look), and the composer types into it; **Shell** there switches to a shell in the session's

@@ -115,6 +115,8 @@ const resumeBody = (kind) => (kind === "pi" || kind === "codex" ? { agent: kind 
 const kindOf = (s) => (KINDS.includes(s?.kind) ? s.kind : "claude");
 /** Which coding agent a session belongs to: shown on every card and in the session header. */
 const agentBadge = (kind, extra = "") => `<span class="chip agent k-${kind}">${agentName(kind)}${extra ? " · " + esc(extra) : ""}</span>`;
+/** "build" → "Build" (an OpenCode agent id as a mode label). */
+const cap1 = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 /** "1.2.3" vs "1.2.3": -1/0/1, same rules as the server's check (src/updates.ts). A pre-release is older. */
 function cmpVer(a, b) {
   const parse = (v) => {
@@ -579,7 +581,7 @@ function renderSession(id) {
       <button class="alert-btn" id="alertbtn" hidden aria-label="${tr("Pending actions")}"></button>
       <button class="hd-ctx" id="ctxbtn" hidden></button>
       <button class="hd-agents" id="agentsbtn" hidden></button>
-      <div class="sub-right"><div class="pager" id="pager"></div><div class="sub-model" id="s-model"></div><div class="sub-eff" id="s-eff"></div></div>
+      <div class="sub-right"><div class="pager" id="pager"></div><button class="hd-mode" id="modebtn" hidden></button><div class="sub-model" id="s-model"></div><div class="sub-eff" id="s-eff"></div></div>
     </div>
     </div>
     <div id="body" style="flex:1;display:flex;flex-direction:column"></div>
@@ -589,6 +591,7 @@ function renderSession(id) {
   $("#back").onclick = () => (history.length > 1 ? history.back() : (nav("#/")));
   app.querySelectorAll(".seg button").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
   $("#morebtn").onclick = () => openSessionMenu(id);
+  $("#modebtn").onclick = () => openOcMode(id);
   $("#ctxbtn").onclick = () => openContextInfo(id);
   $("#agentsbtn").onclick = () => openAgents(id);
   $("#alertbtn").onclick = () => openPending(id);
@@ -1693,6 +1696,7 @@ function openSessionMenu(id) {
     <div class="toggle-row"><div class="grow"><div>${tr("Pin to top")}</div></div><input type="checkbox" class="switch" id="pinsw" ${pr.pinned ? "checked" : ""}></div>
     <div class="toggle-row"><div class="grow"><div>${tr("Mute notifications")}</div><div class="d">${tr("Still shows in the app, no pushes")}</div></div><input type="checkbox" class="switch" id="mutesw" ${pr.muted ? "checked" : ""}></div>
     <div class="spacer"></div>
+    ${s?.kind === "opencode" ? `<button class="btn block" id="modeb">${icon("swap")} ${tr("Mode: {mode}", { mode: cap1(s.agentName || "build") })}</button>` : ""}
     ${(s?.canEnd ?? s?.canReply) ? `<button class="btn block" id="endb" style="color:var(--bad)">${icon(s.kind === "opencode" ? "archive" : "power")} ${s.kind === "opencode" ? tr("Archive session…") : tr("End session…")}</button>` : ""}`);
   const save = async (patch) => {
     try { await api(`/api/session/${id}/prefs`, patch); if (S.ended?.id === id) S.ended.prefs = { ...S.ended.prefs, ...patch }; }
@@ -1702,6 +1706,10 @@ function openSessionMenu(id) {
   el.querySelector("#rn").onkeydown = (e) => { if (e.key === "Enter") el.querySelector("#rn-save").click(); };
   el.querySelector("#pinsw").onchange = (e) => save({ pinned: e.target.checked });
   el.querySelector("#mutesw").onchange = (e) => { save({ muted: e.target.checked }); toast(e.target.checked ? tr("Muted") : tr("Notifications on")); };
+  el.querySelector("#modeb")?.addEventListener("click", () => {
+    close();
+    if (backPending) backPending.then(() => openOcMode(id)); else openOcMode(id);
+  });
   el.querySelector("#endb")?.addEventListener("click", () => {
     close();
     // openEnd opens a new sheet: wait for this sheet's history.back() first (as nav() does), or that popstate removes the new sheet at once.
@@ -2700,8 +2708,16 @@ function fitSubbar() {
 }
 addEventListener("resize", fitSubbar);
 function renderHeadExtras(s) {
-  const cb = $("#ctxbtn"), ab = $("#agentsbtn");
+  const cb = $("#ctxbtn"), ab = $("#agentsbtn"), mb = $("#modebtn");
   if (!cb || !ab) return;
+  if (mb) {
+    mb.hidden = s.kind !== "opencode";
+    if (!mb.hidden) {
+      const cur = s.agentName || "build";
+      mb.innerHTML = `${icon("swap")}<span>${esc(cap1(cur))}</span>`;
+      mb.setAttribute("aria-label", tr("Mode: {mode}. Tap to switch", { mode: cap1(cur) }));
+    }
+  }
   const md = $("#s-model");
   if (md) { const name = shortModel(s.context?.model ?? s.modelName); md.textContent = name; md.title = s.context?.model ?? s.modelName ?? ""; }
   const ef = $("#s-eff"), effort = s.effort ?? s.context?.effort ?? "";
@@ -2764,6 +2780,35 @@ function openContextInfo(id) {
     }));
   };
   api(`/api/compact?model=${encodeURIComponent(c.model)}`).then((r) => draw(r.window)).catch((e) => (box.innerHTML = `<span class="muted">${esc(e.message)}</span>`));
+}
+
+/** OpenCode sessions only: pick the agent (mode) the next message runs with — build, plan, or a custom primary. */
+async function openOcMode(id) {
+  const curAgent = () => S.sessions.find((x) => x.id === id)?.agentName || "build";
+  const { el, close } = sheet(`<h3>${tr("Mode")}</h3>
+    <p class="muted">${tr("The agent OpenCode uses from your next message on.")}</p>
+    <div class="pal" id="ocmodes"><div class="muted" style="padding:10px 0">${tr("Loading…")}</div></div>`);
+  const box = el.querySelector("#ocmodes");
+  let agents;
+  try { agents = (await api("/api/opencode/agents")).agents ?? []; }
+  catch (e) { box.innerHTML = `<div class="watch-only">${esc(e.message)}</div>`; return; }
+  if (!el.isConnected) return;
+  if (!agents.length) { box.innerHTML = `<div class="muted" style="padding:10px 0">${tr("No other modes are available")}</div>`; return; }
+  box.innerHTML = agents.map((a) => {
+    const on = a.id === curAgent();
+    return `<button class="list-row" data-ag="${esc(a.id)}" ${on ? "disabled" : ""}><div class="grow"><div class="t">${esc(a.name || cap1(a.id))}${on ? ` <span class="muted">· ${tr("current")}</span>` : ""}</div>${a.description ? `<div class="s">${esc(a.description)}</div>` : ""}</div>${on ? `<span class="mode-check">${icon("check")}</span>` : ""}</button>`;
+  }).join("");
+  box.querySelectorAll("[data-ag]").forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try {
+      await api(`/api/session/${id}/agent`, { agent: b.dataset.ag });
+      await loadState(); // pick the new mode up now (the server also broadcasts it)
+      const a = agents.find((x) => x.id === b.dataset.ag);
+      toast(tr("Mode: {mode}", { mode: a?.name || cap1(b.dataset.ag) }));
+      vibrate(10);
+      close();
+    } catch (e) { toast(e.message, true); b.disabled = false; }
+  }));
 }
 
 const AGENT_LABEL = { running: tr("Running"), done: tr("Done"), failed: tr("Failed"), stopped: tr("Stopped") };

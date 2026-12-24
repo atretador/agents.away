@@ -426,7 +426,7 @@ function ocSoon() {
 OC.subscribe(async (type, data) => {
   const id: string | undefined = data?.sessionID ?? data?.form?.sessionID;
   if (id) for (const ws of clients) if (ws.data.watch?.oc && ws.data.watch.id === id) ws.data.watch.oc.dirty = true;
-  if (/^(permission|session\.(idle|status|execution|inbox|created|renamed)|form)/.test(type)) ocSoon();
+  if (/^(permission|session\.(idle|status|execution|inbox|created|renamed|agent)|form)/.test(type)) ocSoon();
   if (!id) return;
   const top = () => ocSessions.some((o) => o.id === id);
   if (type === "permission.asked") {
@@ -916,6 +916,16 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
     await refreshOpenCode(); await refreshNow();
     return json({ ok: true });
   }
+  // ── OpenCode mode: switch the session's agent (build/plan/a custom primary); applies from its next turn ──
+  if ((mm = m(/^\/api\/session\/([\w-]+)\/agent$/)) && req.method === "POST" && isOc(mm[1])) {
+    const b = await body();
+    const agent = String(b.agent ?? "");
+    if (!agent) return err("bad agent");
+    try { await OC.switchAgent(mm[1], agent); }
+    catch (e: any) { return err(e.message, /No such OpenCode agent/.test(e.message) ? 400 : 502); }
+    await refreshOpenCode(); await refreshNow();
+    return json({ ok: true, agent });
+  }
   // ── OpenCode terminal: open one for the session (shown in the Terminal tab) ──
   if ((mm = m(/^\/api\/session\/([\w-]+)\/terminal$/)) && req.method === "POST" && sessions.get(mm[1])?.kind === "opencode") {
     const s = sessions.get(mm[1])!;
@@ -1079,6 +1089,9 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
   if (p === "/api/codex/catalog") return json(codexCatalog());
   if (p === "/api/opencode/catalog") {
     try { return json({ ...(await OC.catalog()), ...OC.recentModels() }); } catch (e: any) { return err(e.message, 502); }
+  }
+  if (p === "/api/opencode/agents") {
+    try { return json({ agents: await OC.primaryAgents() }); } catch (e: any) { return err(e.message, 502); }
   }
   if (p === "/api/new" && req.method === "POST") {
     const b = await body();

@@ -360,6 +360,19 @@ Bun.serve({
     if (/^\/api\/session\/[\w-]+\/changes$/.test(p)) return json(changes);
     if (/^\/api\/session\/[\w-]+\/info$/.test(p)) return json({ cwd: "/home/demo/code/site", title: "Demo" });
     let am;
+    if (p === "/api/opencode/agents") return json({
+      agents: [
+        { id: "build", name: "Build", description: "Default agent: full tool access for writing code" },
+        { id: "plan", name: "Plan", description: "Read-only: analyses and plans without changing files" },
+        { id: "orchestrator", name: "Orchestrator", description: "Splits big tasks across subagents" },
+      ],
+    });
+    if ((am = p.match(/^\/api\/session\/([\w-]+)\/agent$/)) && req.method === "POST") {
+      const b = await req.json().catch(() => ({}));
+      const s = sessions.find((x: any) => x.id === am![1]);
+      if (s) s.agentName = String(b.agent ?? s.agentName);
+      return json({ ok: true, agent: b.agent });
+    }
     if ((am = p.match(/^\/api\/session\/([\w-]+)\/agents$/))) return json({ agents: agents[am[1]] ?? [] });
     if ((am = p.match(/^\/api\/session\/([\w-]+)\/agent\/([\w-]+)$/))) {
       const items = agentChats[am[2]] ?? [{ k: "text", text: "Done.", ts: iso(5) }];
@@ -374,9 +387,9 @@ Bun.serve({
         { ref: "openai/gpt-6-mini", name: "GPT-6 mini", provider: "openai", variants: ["low", "medium", "high"] },
       ],
       agents: [
-        { id: "build", description: "Default agent: full tool access for writing code" },
-        { id: "plan", description: "Read-only: analyses and plans without changing files" },
-        { id: "orchestrator", description: "Splits big tasks across subagents" },
+        { id: "build", name: "Build", description: "Default agent: full tool access for writing code" },
+        { id: "plan", name: "Plan", description: "Read-only: analyses and plans without changing files" },
+        { id: "orchestrator", name: "Orchestrator", description: "Splits big tasks across subagents" },
       ],
       defaultModel: "opencode/deepseek-v4.1-flash-free",
       recent: ["opencode/deepseek-v4.1-flash-free", "opencode/deepseek-v4-pro", "anthropic/claude-sonnet-5-5"],

@@ -648,18 +648,22 @@ mark { background: color-mix(in oklab, var(--accent) 30%, transparent); color: v
 .q-now { align-self: flex-end; display: inline-flex; align-items: center; gap: 6px; border: 1px solid color-mix(in oklab, var(--accent) 55%, var(--line)); background: var(--card); color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 650; padding: 5px 11px; border-radius: 999px; margin-top: 4px; }
 .q-now svg { width: 13px; height: 13px; }
 .q-now:disabled { opacity: .5; }
+.list-row:disabled { opacity: .65; cursor: default; }
+.mode-check { flex: none; display: inline-flex; }
+.mode-check svg { width: 16px; height: 16px; color: var(--accent); }
 .newest-btn { position: fixed; right: 16px; z-index: 30; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px 8px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 13px; font-weight: 650; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
 .newest-btn[hidden] { display: none; }
 .newest-btn svg { width: 16px; height: 16px; color: var(--accent); }
 
 /* ── session header: context % and subagents ── */
-.hd-ctx, .hd-agents {
+.hd-ctx, .hd-agents, .hd-mode {
   flex: none; height: 30px; border-radius: 15px; border: 1px solid var(--line); background: var(--card);
   display: inline-flex; align-items: center; gap: 4px; padding: 0 7px 0 6px; color: var(--ink-2);
   font: 650 12px var(--mono); position: relative;
 }
-.hd-ctx[hidden], .hd-agents[hidden] { display: none; }
-.hd-ctx:active, .hd-agents:active { background: var(--bg-2); }
+.hd-ctx[hidden], .hd-agents[hidden], .hd-mode[hidden] { display: none; }
+.hd-ctx:active, .hd-agents:active, .hd-mode:active { background: var(--bg-2); }
+.hd-mode svg { width: 13px; height: 13px; color: var(--accent); }
 .hd-ctx .ring { width: 15px; height: 15px; transform: rotate(-90deg); }
 .hd-ctx .ring circle { fill: none; stroke-width: 2.6; }
 .hd-ctx .ring .trk { stroke: var(--line-2); }
