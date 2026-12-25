@@ -3,7 +3,7 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
-## Unreleased
+## 0.6.0 — 2026-12-25
 
 - Reviews: an agent can send groups of options (images, sounds, videos, any file) and you tick one or more in each
   group, or "None of these": `agents-away review -g "Menu music" a.ogg b.ogg -g "Hit sound" c.wav d.wav`, or `--pick`
