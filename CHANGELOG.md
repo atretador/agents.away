@@ -3,7 +3,7 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
-## Unreleased
+## 0.5.1 — 2026-12-24
 
 - Chat: after Claude Code compacts a conversation, its summary shows as a collapsed "Conversation compacted" card
   instead of one very long message of yours.
