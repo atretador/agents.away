@@ -218,7 +218,8 @@ run `claude` in a new terminal as usual: the wrapper opens it inside the `agents
 (separate from your own tmux, which stays untouched). It looks and behaves the same.
 
 - Sessions started some other way still show up in the app, but read-only.
-- Reattach to a session from the PC with `agents-away attach` (or `agents-away a`), which shows a picker.
+- Reattach to a session from the PC with `agents-away attach` (or `agents-away a`), which shows a picker
+  with each session's name and folder.
   Sessions you start from the phone are attached the same way.
 - Bypass the wrapper once with `command claude …` or `AWAY_NO_TMUX=1 claude`.
 - Already inside tmux? The wrapper steps aside and the session works normally, but read-only.

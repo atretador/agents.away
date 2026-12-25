@@ -446,13 +446,46 @@ async function status() {
   } catch { console.error("Agents Away server isn't running"); process.exit(1); }
 }
 
+/** What the phone calls each session (custom name, else the conversation's title), by tmux pane and by tmux session
+ *  name. Empty when the server isn't running: the picker works without it. */
+async function sessionTitles(socket: string): Promise<Map<string, string>> {
+  const titles = new Map<string, string>();
+  try {
+    const j = await (await call("/status", {}, 1500)).json() as any;
+    for (const s of j.sessions) {
+      if (s.tmux?.socket !== socket) continue;
+      // Titles come from conversations: keep control characters off the terminal.
+      const t = String(s.customName || s.title || s.name || "").replace(/[\x00-\x1f\x7f-\x9f]+/g, " ").trim();
+      if (!t) continue;
+      titles.set(s.tmux.pane, t);
+      if (!titles.has(s.tmux.session)) titles.set(s.tmux.session, t);
+    }
+  } catch {}
+  return titles;
+}
+
+/** Cut or pad to exactly `width` terminal columns (emoji and CJK take two). */
+function fitCols(s: string, width: number): string {
+  if (Bun.stringWidth(s) > width) {
+    let cut = "";
+    for (const { segment } of new Intl.Segmenter().segment(s)) {
+      if (Bun.stringWidth(cut + segment) > width - 1) break;
+      cut += segment;
+    }
+    s = cut.trimEnd() + "…";
+  }
+  return s + " ".repeat(Math.max(0, width - Bun.stringWidth(s)));
+}
+
 async function attach(args: string[]) {
+  const socket = process.env.AWAY_TMUX_SOCKET || "agents-away"; // same override as the server and the wrappers
   const conf = join(process.env.AWAY_CONFIG_DIR ?? join(homedir(), ".config/agents-away"), "tmux.conf");
-  const tm = ["tmux", "-L", "agents-away", "-f", conf];
-  const ls = Bun.spawnSync([...tm, "list-sessions", "-F", "#{session_name}\t#{session_attached}\t#{pane_current_path}"]);
+  const tm = ["tmux", "-L", socket, "-f", conf];
+  // -u: without a UTF-8 locale (some SSH logins) tmux would print the tabs as "_".
+  const ls = Bun.spawnSync([...tm, "-u", "list-sessions", "-F", "#{session_name}\t#{session_attached}\t#{pane_id}\t#{pane_current_path}"]);
   const rows = ls.stdout.toString().trim().split("\n").filter(Boolean).map((l) => {
-    const [name, att, cwd] = l.split("\t");
-    return { name, attached: att !== "0", cwd: cwd.replace(homedir(), "~") };
+    const [name, att, pane, cwd] = l.split("\t");
+    return { name, attached: att !== "0", pane, cwd: cwd.replace(homedir(), "~") };
   }).filter((r) => !r.name.startsWith("ocview-")); // the phone's views of OpenCode sessions (src/octui.ts)
   if (!rows.length) { console.log("No Agents Away sessions running."); return; }
   let target = args[0];
@@ -464,7 +497,13 @@ async function attach(args: string[]) {
   if (!target) {
     if (rows.length === 1) target = rows[0].name;
     else {
-      rows.forEach((r, i) => console.log(`  ${String(i + 1).padStart(2)}) ${r.name.padEnd(24)} ${r.cwd}${r.attached ? "  (open elsewhere)" : ""}`));
+      const titles = await sessionTitles(socket);
+      const list = rows.map((r) => ({ ...r, title: titles.get(r.pane) ?? titles.get(r.name) ?? "", tail: r.cwd + (r.attached ? "  (open elsewhere)" : "") }));
+      const widest = (f: (r: typeof list[number]) => string) => Math.max(...list.map((r) => Bun.stringWidth(f(r))));
+      const nameW = widest((r) => r.name);
+      // The title gets what the other columns leave of the terminal's width, but never less than 24 columns.
+      const titleW = Math.min(widest((r) => r.title), Math.max(24, (process.stdout.columns || 120) - nameW - widest((r) => r.tail) - 10));
+      list.forEach((r, i) => console.log(`  ${String(i + 1).padStart(2)}) ${fitCols(r.name, nameW)}  ${titleW ? fitCols(r.title, titleW) + "  " : ""}${r.tail}`));
       const ans = prompt("Attach to which? [1]") || "1";
       const r = rows[Number(ans) - 1] ?? rows.find((x) => x.name === ans);
       if (!r) { console.error("No such session"); process.exit(1); }

@@ -9,6 +9,8 @@ version is 0.x, minor releases may change behaviour or configuration.
   instead of one very long message of yours.
 - OpenCode: switch a session's mode (Build, Plan, or any custom primary agent) from the mode chip in the header
   or the session menu — like pressing Tab in the TUI; it applies from the next message.
+- `agents-away attach`: the picker shows each session's name (the one on the phone) next to its tmux name and folder.
+- Fix: `agents-away attach` crashed in a terminal without a UTF-8 locale (some SSH logins).
 
 ## 0.5.0 — 2026-12-24
 
