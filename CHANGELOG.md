@@ -3,7 +3,7 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
-## Unreleased
+## 0.5.2 — 2026-12-24
 
 - Fix: when the service ran without a UTF-8 locale, the session list on the phone stayed empty as soon as anything
   was running in tmux.
