@@ -3,6 +3,14 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## Unreleased
+
+- Opening the app after the phone slept shows new messages in a fraction of a second. It used to wait 3 seconds to
+  notice a dead connection, or up to 8 for its next retry.
+- A saved chat or session list no longer passes for a current one: a label says "Updating…" until the PC has confirmed
+  it, then "Up to date", or "Can't reach your PC · last updated …" with a Retry button.
+- The "Newest" button says "New messages" when some arrived while you were scrolled up.
+
 ## 0.5.2 — 2026-12-24
 
 - Fix: when the service ran without a UTF-8 locale, the session list on the phone stayed empty as soon as anything

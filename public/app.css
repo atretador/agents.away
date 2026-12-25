@@ -654,6 +654,17 @@ mark { background: color-mix(in oklab, var(--accent) 30%, transparent); color: v
 .newest-btn { position: fixed; right: 16px; z-index: 30; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px 8px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 13px; font-weight: 650; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
 .newest-btn[hidden] { display: none; }
 .newest-btn svg { width: 16px; height: 16px; color: var(--accent); }
+.newest-btn.unread { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
+.newest-btn.unread svg { color: inherit; }
+/* "Updating… / Up to date / Can't reach your PC": above the composer in a session, under the header at home */
+.sync { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); z-index: 16; width: max-content; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 7px; padding: 6px 13px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); font-size: 12.5px; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,.14); }
+.sync[hidden] { display: none; }
+.sync.in { bottom: auto; top: 2px; }
+.sync.top { position: fixed; bottom: auto; top: calc(var(--safe-t) + 66px); z-index: 25; }
+.sync svg { width: 14px; height: 14px; flex: none; color: var(--ok); }
+.sync .spin { width: 12px; height: 12px; flex: none; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+.sync.lost { color: var(--ink); border-color: color-mix(in oklab, var(--bad) 45%, var(--line)); }
+.sync.lost button { border: 0; background: none; color: var(--accent); font: inherit; font-weight: 700; padding: 6px 4px; margin: -6px 0; flex: none; }
 
 /* ── session header: context % and subagents ── */
 .hd-ctx, .hd-agents, .hd-mode {

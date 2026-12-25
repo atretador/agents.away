@@ -418,6 +418,7 @@ Bun.serve({
     message(ws, raw) {
       let msg: any;
       try { msg = JSON.parse(String(raw)); } catch { return; }
+      if (msg.type === "ping") ws.send(JSON.stringify({ type: "pong", n: msg.n }));
       if ((msg.type === "watch" || msg.type === "peek") && msg.id && msg.chat !== false) {
         const items = chats[msg.id] ?? [];
         ws.send(JSON.stringify({ type: "chat", id: msg.id, reset: true, peek: msg.type === "peek", items, start: 0, end: items.length + 1 }));

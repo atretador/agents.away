@@ -444,4 +444,10 @@ export default {
   "Android app {version} is available": "La app de Android {version} ya está disponible",
   "Download Android app {version}": "Descargar la app de Android {version}",
   "Download the Android app": "Descargar la app de Android",
+  "Updating…": "Actualizando…",
+  "Up to date": "Al día",
+  "Can't reach your PC": "No se puede conectar con tu PC",
+  "last updated {time}": "actualizado: {time}",
+  "Retry": "Reintentar",
+  "New messages": "Mensajes nuevos",
 };

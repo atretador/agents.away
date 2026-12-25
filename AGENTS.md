@@ -85,7 +85,11 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
   `<agent-message>` wrapper is only parsed when there is no `origin`.
 - **WebSocket protocol** (client → server): `watch {id, chat, term, shell, from}`, `peek`, `older`,
   `visible`, `ping`, `listen` (Android app: receive notifications). Server → client: `notify` (to listeners), `sessions`, `reviews`, `build` (triggers a client reload when
-  the server's build id changes), `chat {reset|items, start, end}`, `older`, `term`, `queue`.
+  the server's build id changes), `chat {reset|items, start, end}`, `older`, `term`, `queue`, `pong {n}`.
+- **Is it current?** (`fresh`, `drawFresh` in app.js): cached chats and lists show before the server has confirmed them, so
+  every `watch` is followed by `ping {n}`; the `#sync` label shows until that `pong {n}` and the watched chat's own reply
+  are in ("Updating…" after 0.3 s, "Can't reach your PC" after 8 s). `wakeSocket` reconnects at once when the app
+  comes back after more than 5 s: a socket that slept can look open and be dead.
 - **Answering prompts:** re-capture the pane and verify the menu is still there before sending keys.
   Choose options by moving the ❯ cursor with arrows, never by typing digits blindly.
 - **AskUserQuestion (Claude Code):** `detectAskForm` (tmux.ts) recognises the form by its tab bar

@@ -1354,7 +1354,7 @@ Bun.serve<WsData>({
         if (!path || !(m.before > 0)) return;
         const t = readTail(path, Number(m.before), 100);
         ws.send(JSON.stringify({ type: "older", id: m.id, items: t.items, start: t.start }));
-      } else if (m.type === "ping") ws.send('{"type":"pong"}');
+      } else if (m.type === "ping") ws.send(JSON.stringify({ type: "pong", n: Number(m.n) || undefined })); // `n` comes back, after the reply to a watch sent before it
       else if (m.type === "listen") {
         // The Android app's notification connection: from now on it gets every notification on this socket,
         // starting with whatever is still waiting.

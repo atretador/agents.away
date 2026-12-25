@@ -84,8 +84,9 @@ function toast(msg, err = false, action = null) {
   clearTimeout(toastT);
   toastT = setTimeout(() => (t.className = ""), action ? 6000 : 2600);
 }
-async function api(path, body, method) {
+async function api(path, body, method, timeoutMs) {
   const r = await fetch(path, {
+    signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
     method: method ?? (body !== undefined ? "POST" : "GET"),
     headers: { "content-type": "application/json", "x-away": "1" },
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -209,45 +210,119 @@ const S = {
 };
 
 // ───────── websocket ─────────
-let ws, wsRetry = 0, pingT, swError = null, lastMsgAt = 0;
+let ws, wsRetry = 0, retryT, pingT, swError = null, lastMsgAt = 0, hiddenAt = 0, droppedAt = 0;
+const isVisible = () => document.visibilityState === "visible";
 function connect() {
-  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-  ws.onopen = () => {
+  clearTimeout(retryT);
+  fresh.since ||= Date.now();
+  const sock = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  // While the PC can't be reached (VPN still coming up, another network) an attempt can hang for minutes: start over.
+  const hung = setTimeout(() => { if (ws === sock && sock.readyState === 0) redial(); }, 5000);
+  sock.onopen = () => {
+    clearTimeout(hung);
     wsRetry = 0; S.connected = true; updateConn();
-    send({ type: "visible", visible: document.visibilityState === "visible" });
-    if (S.view?.kind === "session") watch(S.view.id);
+    send({ type: "visible", visible: isVisible() });
+    if (S.view?.kind === "session") watch(S.view.id); else checkFresh();
+    if (stateReq < droppedAt) loadState(); // reviews and settings may have changed while there was no socket
     clearInterval(pingT); pingT = setInterval(() => send({ type: "ping" }), 25000);
   };
-  ws.onclose = (e) => {
+  sock.onclose = (e) => {
+    clearTimeout(hung);
     if (e.code === 4401) { location.reload(); return; } // this phone was signed out
-    S.connected = false; updateConn(); clearInterval(pingT);
-    setTimeout(connect, Math.min(8000, 400 * 2 ** wsRetry++));
+    lostSocket();
+    retryT = setTimeout(connect, Math.min(isVisible() ? 3000 : 8000, 400 * 2 ** wsRetry++));
   };
-  ws.onmessage = (e) => { lastMsgAt = Date.now(); onMsg(JSON.parse(e.data)); };
+  sock.onmessage = (e) => { lastMsgAt = Date.now(); onMsg(JSON.parse(e.data)); };
 }
-/** After the phone sleeps, the socket can be dead while still looking open: nothing arrives and no close
- *  event fires for minutes. Ping it; if the server doesn't answer, drop it and connect afresh (which also
- *  re-sends the sessions and resumes the open chat). */
-function checkSocket() {
-  if (ws?.readyState !== 1) return;
+function lostSocket() {
+  clearInterval(pingT);
+  if (S.connected) { droppedAt = Date.now(); S.homeAt = lastMsgAt; if (S.view?.kind === "session" && S.chat) S.chat.at = lastMsgAt; }
+  S.connected = false;
+  fresh.since ||= Date.now(); fresh.pong = false;
+  drawFresh();
+}
+/** Drop the socket, whatever state it's in, and connect again right now. */
+function redial() {
+  if (ws) { ws.onopen = ws.onclose = ws.onmessage = null; try { ws.close(); } catch {} }
+  lostSocket();
+  connect();
+}
+/** Back in the app. After the phone sleeps, the socket can be dead while still looking open: nothing arrives and
+ *  no close event fires for minutes. So after more than a moment away connect afresh at once (this also re-sends
+ *  the sessions and resumes the open chat); after a short one, only if the server doesn't answer a ping. */
+function wakeSocket() {
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  hiddenAt = 0; wsRetry = 0; fresh.since = 0;
+  if (ws?.readyState !== 1 || away > 5000) return redial();
   const sent = Date.now(), sock = ws;
-  send({ type: "ping" });
-  setTimeout(() => {
-    if (ws !== sock || lastMsgAt >= sent || sock.readyState !== 1) return;
-    sock.onclose = sock.onmessage = null;
-    try { sock.close(); } catch {}
-    clearInterval(pingT); S.connected = false; updateConn();
-    connect();
-  }, 3000);
+  if (S.view?.kind === "session") watch(S.view.id); else checkFresh();
+  setTimeout(() => { if (ws === sock && lastMsgAt < sent) redial(); }, 1000);
 }
 const send = (m) => ws?.readyState === 1 && ws.send(JSON.stringify(m));
-function updateConn() { document.querySelectorAll(".conn").forEach((c) => c.classList.toggle("off", !S.connected)); }
 
 document.addEventListener("visibilitychange", () => {
-  const v = document.visibilityState === "visible";
-  send({ type: "visible", visible: v });
-  if (v) { loadState(); checkSocket(); if (S.view?.kind === "session") watch(S.view.id); }
+  send({ type: "visible", visible: isVisible() });
+  if (!isVisible()) { hiddenAt = Date.now(); return; }
+  wakeSocket(); loadState();
 });
+addEventListener("online", () => { if (isVisible()) redial(); }); // changed networks: the old socket is gone
+
+// ───────── is what's on screen current? ─────────
+// Saved chats and lists show at once, before the server has confirmed them, and look just like "nothing new". Until
+// the server answers (a pong sent after the watch, plus the open chat's own reply) a label says it's still updating.
+const FRESH_SLOW = 300, FRESH_LOST = 8000;
+const fresh = { n: 0, pong: true, chat: null, since: 0, doneUntil: 0, t: 0 };
+const syncEl = document.createElement("div");
+syncEl.id = "sync"; syncEl.className = "sync"; syncEl.hidden = true;
+syncEl.setAttribute("role", "status");
+/** Ask the server to confirm what's shown; `chat`: the session whose chat it is also about to send. */
+function checkFresh(chat = null) {
+  fresh.n++; fresh.pong = false; fresh.chat = chat; fresh.since ||= Date.now();
+  send({ type: "ping", n: fresh.n });
+  drawFresh();
+}
+function confirmFresh() {
+  if (!fresh.since || !fresh.pong || fresh.chat) return;
+  const now = Date.now();
+  if (!syncEl.hidden) fresh.doneUntil = now + 1600;
+  fresh.since = 0; S.homeAt = now;
+  if (S.view?.kind === "session" && S.chat) S.chat.at = now;
+  drawFresh();
+}
+function drawFresh() {
+  clearTimeout(fresh.t);
+  const now = Date.now(), kind = S.view?.kind, wait = fresh.since ? now - fresh.since : 0;
+  let state = "";
+  if (kind === "session" || kind === "home") {
+    if (fresh.since) state = wait >= FRESH_LOST ? "lost" : wait >= FRESH_SLOW ? "busy" : "";
+    else if (now < fresh.doneUntil) state = "done";
+  }
+  if (state === "busy" && kind === "session" && S.mode === "chat" && !S.chat?.end) state = ""; // the chat itself says "Loading…"
+  if (fresh.since && wait < FRESH_LOST) fresh.t = setTimeout(drawFresh, (wait < FRESH_SLOW ? FRESH_SLOW : FRESH_LOST) - wait + 5);
+  else if (state === "done") fresh.t = setTimeout(drawFresh, fresh.doneUntil - now + 5);
+  updateConn();
+  syncEl.hidden = !state;
+  if (state) {
+    const at = kind === "home" ? S.homeAt : S.chat?.at;
+    const html = state === "busy" ? `<i class="spin"></i>${tr("Updating…")}` : state === "done" ? `${icon("check")}${tr("Up to date")}`
+      : `<span>${tr("Can't reach your PC")}${at ? ` · ${tr("last updated {time}", { time: timeOfDay(at) })}` : ""}</span><button>${tr("Retry")}</button>`;
+    if (syncEl.dataset.html !== html) {
+      syncEl.dataset.html = html; syncEl.innerHTML = html;
+      const b = syncEl.querySelector("button");
+      if (b) b.onclick = () => { vibrate(8); wsRetry = 0; fresh.since = Date.now() - FRESH_SLOW; redial(); loadState(); };
+    }
+    const dock = kind === "session" ? $(".dock") : null, home = dock ?? document.body;
+    if (syncEl.parentNode !== home) home.appendChild(syncEl);
+    // a tall card can leave no chat above the dock: then the label sits on the card's top edge, not under the header
+    syncEl.className = `sync ${state}${dock ? (dock.getBoundingClientRect().top - ($(".top")?.getBoundingClientRect().bottom ?? 0) < 44 ? " in" : "") : " top"}`;
+  }
+  updateNewest();
+}
+/** "14:02", with the date when it isn't today. */
+const timeOfDay = (t) => new Date(t).toLocaleString([], new Date(t).toDateString() === new Date().toDateString() ? { timeStyle: "short" } : { dateStyle: "short", timeStyle: "short" });
+/** The home screen's dot is red only once a reconnect takes longer than a blink. */
+const connOff = () => !S.connected && fresh.since > 0 && Date.now() - fresh.since >= FRESH_SLOW;
+function updateConn() { document.querySelectorAll(".conn").forEach((c) => c.classList.toggle("off", connOff())); }
 
 let myBuild = null;
 function maybeReload() {
@@ -263,7 +338,9 @@ function onMsg(m) {
     myBuild ??= m.build;
     return;
   }
-  if (m.type === "sessions") {
+  if (m.type === "pong") {
+    if (m.n === undefined || m.n === fresh.n) { fresh.pong = true; confirmFresh(); }
+  } else if (m.type === "sessions") {
     S.sessions = m.sessions;
     if (S.view?.kind === "home") renderHome();
     if (S.view?.kind === "session") updateSessionChrome();
@@ -287,6 +364,7 @@ function onMsg(m) {
     if (m.reset) S.chat.end = 0;
     renderChatItems(S.chat, m.items, { reset: !!m.reset, start: m.start, current: true });
     if (m.end) S.chat.end = m.end;
+    if (fresh.chat === m.id) { fresh.chat = null; confirmFresh(); }
     if (m.reset || m.resume) prefetchNeighbours(m.id);
   } else if (m.type === "queue" && S.chat?.id === m.id) {
     S.chat.queue.innerHTML = "";
@@ -298,9 +376,11 @@ function onMsg(m) {
   }
 }
 
+let stateReq = 0; // when the latest /api/state request that worked (or is still running) was sent
 async function loadState() {
+  const sent = stateReq = Date.now();
   try {
-    const j = await api("/api/state");
+    const j = await api("/api/state", undefined, undefined, 8000);
     Object.assign(S, { sessions: j.sessions, reviews: j.reviews, settings: j.settings, agents: j.agents ?? KINDS, push: j.push, host: j.host, profile: j.profile, version: j.version, update: j.update ?? null, apk: j.apk ?? null });
     try { NATIVE?.serverInfo(JSON.stringify({ profile: j.profile, version: j.version })); } catch {}
     if (S.view?.kind === "home") renderHome();
@@ -311,6 +391,10 @@ async function loadState() {
     if (S.view?.kind === "agent") updateAgentChrome();
   } catch (e) {
     if (/not paired/.test(e.message)) location.reload();
+    if (stateReq !== sent) return; // a newer request is on its way
+    stateReq = 0;
+    // The request can hang on a connection that died while the phone slept, with the socket already back.
+    if (S.connected && isVisible() && e.name === "TimeoutError") loadState();
   }
 }
 
@@ -358,13 +442,17 @@ function route() {
   const h = location.hash.replace(/^#\/?/, "");
   const [kind, id] = h.split("/");
   saveChatScroll();
-  if (S.view?.kind === "session" && !(kind === "s" && id === S.view.id)) send({ type: "watch", id: null });
+  if (S.view?.kind === "session" && !(kind === "s" && id === S.view.id)) {
+    send({ type: "watch", id: null });
+    if (fresh.since) fresh.chat = null; else if (S.chat) S.chat.at = Date.now();
+  }
   if (kind === "s" && id) { S.view = { kind: "session", id }; renderSession(id); }
   else if (kind === "a" && id && h.split("/")[2]) { S.view = { kind: "agent", id, aid: h.split("/")[2] }; renderAgent(id, S.view.aid); }
   else if (kind === "review" && id) { S.view = { kind: "review", id }; renderReview(id); }
   else if (kind === "search") { S.view = { kind: "search" }; renderSearch(); }
   else { S.view = { kind: "home" }; renderHome(); }
   if (S.view.kind !== "session") window.scrollTo(0, 0); // sessions scroll themselves (to the newest message)
+  confirmFresh(); drawFresh();
 }
 window.addEventListener("hashchange", route);
 function rerender() { if (S.view?.kind === "home") { if (S.swiping) S.homeDirty = true; else renderHome(); } else if (S.view?.kind === "session") updateSessionChrome(); }
@@ -483,8 +571,8 @@ async function renderHome() {
   const y = scrollY;
   app.innerHTML = `
     <header class="bar">
-      ${NATIVE ? `<button class="brand grow brand-btn" id="profiles" aria-label="${tr("Switch PC")}"><img src="/icons/icon.svg" alt="">${esc(S.profile || "Agents Away")} <span class="conn ${S.connected ? "" : "off"}"></span>${icon("swap")}</button>`
-        : `<div class="brand grow"><img src="/icons/icon.svg" alt="">Agents Away <span class="conn ${S.connected ? "" : "off"}"></span></div>`}
+      ${NATIVE ? `<button class="brand grow brand-btn" id="profiles" aria-label="${tr("Switch PC")}"><img src="/icons/icon.svg" alt="">${esc(S.profile || "Agents Away")} <span class="conn ${connOff() ? "off" : ""}"></span>${icon("swap")}</button>`
+        : `<div class="brand grow"><img src="/icons/icon.svg" alt="">Agents Away <span class="conn ${connOff() ? "off" : ""}"></span></div>`}
       <a class="icon-btn" href="#/search" aria-label="${tr("Search")}">${icon("search")}</a>
       <button class="icon-btn" id="settings" aria-label="${tr("Settings")}">${icon("gear")}</button>
     </header>
@@ -521,6 +609,7 @@ function cur() { return S.sessions.find((s) => s.id === S.view?.id); }
 function watch(id) {
   const from = S.mode === "chat" && S.chat?.id === id ? S.chat.end : 0;
   send({ type: "watch", id, chat: S.mode === "chat", term: S.mode === "term", shell: S.ocShell, from });
+  checkFresh(S.mode === "chat" ? id : null);
 }
 const HOME_VIEW = "home";
 
@@ -1002,10 +1091,12 @@ function updateNewest() {
     // not over the top bar, when a tall card leaves no chat showing
     const room = ($(".dock")?.getBoundingClientRect().top ?? innerHeight) - ($(".top")?.getBoundingClientRect().bottom ?? 0);
     const show = S.view?.kind === "session" && S.mode === "chat" && !!$("#chat") && !nearBottom() && lockedY === null && room > 52;
+    if (S.chat?.unread && S.view?.kind === "session" && S.mode === "chat" && nearBottom()) S.chat.unread = false;
     if (show) {
-      newestBtn.innerHTML = `${icon("down")}<span>${tr("Newest")}</span>`;
-      const dock = document.querySelector(".dock");
-      newestBtn.style.bottom = `${((dock ? innerHeight - dock.getBoundingClientRect().top : 20) + 12) / zoomOf($(".top"))}px`;
+      newestBtn.innerHTML = `${icon("down")}<span>${S.chat?.unread ? tr("New messages") : tr("Newest")}</span>`;
+      newestBtn.classList.toggle("unread", !!S.chat?.unread);
+      const dock = document.querySelector(".dock"), label = !syncEl.hidden && syncEl.parentNode === dock ? syncEl.getBoundingClientRect().height + 8 : 0;
+      newestBtn.style.bottom = `${((dock ? innerHeight - dock.getBoundingClientRect().top : 20) + 12 + label) / zoomOf($(".top"))}px`;
     }
     newestBtn.hidden = !show;
   });
@@ -1320,6 +1411,7 @@ function renderChatItems(st, items, { reset = false, start = 0, current = false 
   const away = insertAwaySummary(items);
   markSeen(items);
   if (stick && !away) { scrollChatToEnd(true); if (reset) pinToBottom(); }
+  else if (!reset && items.some((i) => i.k === "text" || i.k === "user" || i.k === "peer")) { st.unread = true; updateNewest(); }
 }
 
 function loadOlder() {
@@ -2949,9 +3041,9 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("message", (e) => { if (e.data?.navigate) nav(e.data.navigate.replace(/^\/?/, "")); });
 }
 try {
+  connect(); // alongside the first state request, so an opened chat doesn't wait for both in turn
   await loadState();
   route();
-  connect();
   window.__awayBooted = true; // lets boot-guard.js stand down
 } catch (e) { window.__awayBootFail?.(e.message); throw e; }
 setInterval(() => { if (S.view?.kind === "home" && document.visibilityState === "visible") renderHome(); }, 30000);
