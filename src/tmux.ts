@@ -20,7 +20,8 @@ function args(socket: string) {
 }
 
 export async function tmux(socket: string, cmd: string[], stdin?: string): Promise<{ ok: boolean; out: string; err: string }> {
-  const p = Bun.spawn(["tmux", ...args(socket), ...cmd], {
+  // -u: without a UTF-8 locale tmux prints tabs and every non-ASCII character as "_".
+  const p = Bun.spawn(["tmux", "-u", ...args(socket), ...cmd], {
     stdin: stdin !== undefined ? new TextEncoder().encode(stdin) : "ignore",
     stdout: "pipe",
     stderr: "pipe",
