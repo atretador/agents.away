@@ -39,6 +39,8 @@ const I = {
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/>',
   power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><path d="M12 2v10"/>',
   broom: '<path d="m13 11 8.5-8.5"/><path d="M4.5 13.5 10.5 19.5"/><path d="M14.4 9.6a2 2 0 0 1 0 2.8L12 14.8 9.2 12l2.4-2.4a2 2 0 0 1 2.8 0Z"/><path d="M9.2 12 4 13.4c-.7.2-1 .9-.7 1.5.9 1.9 2.4 3.6 4.3 4.7.6.3 1.3 0 1.5-.6L10.6 14.8"/><path d="m6.5 16.6 1.4-1.4"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
+  pause: '<path d="M8.5 5.5v13M15.5 5.5v13" stroke-width="3.5"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
   archive: '<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
@@ -146,6 +148,8 @@ I.download = '<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/>';
 I.swap = '<path d="M7 7h11l-3-3M17 17H6l3 3"/>';
 /** Ask the server for a resized WebP (360 thumbs, 800 chat/notification, 1600 full view). */
 const sized = (url, w) => url + (url.includes("?") ? "&" : "?") + "w=" + w;
+/** A still frame of a review's video (404 without ffmpeg on the PC). */
+const stillOf = (url) => url + (url.includes("?") ? "&" : "?") + "still=1";
 
 // ───────── state ─────────
 // ───────── appearance prefs (per phone) ─────────
@@ -437,7 +441,6 @@ async function disablePush() {
 
 // ───────── router ─────────
 function route() {
-  document.querySelectorAll(".lightbox").forEach((e) => e.remove());
   while (openSheets.length) openSheets[openSheets.length - 1].remove(false);
   const h = location.hash.replace(/^#\/?/, "");
   const [kind, id] = h.split("/");
@@ -1974,40 +1977,89 @@ async function shrinkImage(f, max = 2000) {
 }
 
 // ───────── review view ─────────
+const isImage = (m) => m.type.startsWith("image/"), isVideo = (m) => m.type.startsWith("video/"), isAudio = (m) => m.type.startsWith("audio/");
+/** The page is built once per visit; later calls (any review changed, back in the app) only touch what's different,
+ *  so players keep playing and a half-written comment stays. */
 async function renderReview(id) {
   let r = S.reviews.find((x) => x.id === id);
   if (!r) { try { r = await api(`/api/review/${id}`); } catch { app.innerHTML = `<header class="bar"><button class="icon-btn" id="rv-back">${icon("back")}</button><div class="grow bar-title">${tr("Review not found")}</div></header>`; $("#rv-back").onclick = () => nav("#/"); return; } }
-  const draft = $("#rcomment")?.value ?? "";
+  if (S.view?.kind !== "review" || S.view.id !== id) return; // left while it loaded
+  if ($("main.review")?.dataset.rid !== id) buildReview(r);
+  $("#rv-sub").textContent = agoPhrase(r.createdAt) + (r.session?.name ? " · " + r.session.name : "");
+  drawAnswer(r);
+}
+function buildReview(r) {
+  const id = r.id;
   // Images/videos/audio preview in the gallery; every other file is a download-only row below it.
-  const previewable = (m) => m.type.startsWith("image/") || m.type.startsWith("video/") || m.type.startsWith("audio/");
+  const previewable = (m) => isImage(m) || isVideo(m) || isAudio(m);
   const previews = r.media.filter(previewable), downloads = r.media.filter((m) => !previewable(m));
-  // Text-like files also get a View button: markdown renders, HTML renders sandboxed, plain text as-is.
-  const viewKind = (m) => {
-    const name = (m.orig ?? m.name).toLowerCase(), ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "";
-    if (["md", "markdown"].includes(ext) || m.type === "text/markdown") return "md";
-    if (["html", "htm"].includes(ext) || m.type === "text/html") return "html";
-    if (["txt", "text", "log"].includes(ext) || m.type === "text/plain") return "txt";
-    return null;
-  };
-  const fileMeta = (m) => {
-    const name = m.orig ?? m.name, dot = name.lastIndexOf("."), ext = dot > 0 ? name.slice(dot + 1).toUpperCase() : "";
-    return [ext, m.size ? fmtSize(m.size) : m.type].filter(Boolean).join(" · ");
-  };
   app.innerHTML = `
     <header class="bar">
       <button class="icon-btn" id="back" aria-label="${tr("Back")}">${icon("back")}</button>
-      <div class="grow"><div class="bar-title">${tr("Review")}</div><div class="bar-sub">${esc(agoPhrase(r.createdAt))}${r.session?.name ? " · " + esc(r.session.name) : ""}</div></div>
+      <div class="grow"><div class="bar-title">${tr("Review")}</div><div class="bar-sub" id="rv-sub"></div></div>
       <button class="icon-btn" id="del" aria-label="${tr("Delete")}">${icon("trash")}</button>
     </header>
-    <main class="review">
+    <main class="review" data-rid="${esc(id)}">
       <h1>${esc(r.title)}</h1>
       ${r.session?.cwd ? `<div class="from"><span class="chip">${esc(r.session.cwd.split("/").pop())}</span></div>` : ""}
       ${r.message ? `<div class="msg">${esc(r.message)}</div>` : ""}
-      ${previews.length ? `<div class="gallery ${previews.length === 1 ? "single" : ""}">${previews.map((m, i) => `<figure>${m.type.startsWith("video/") ? `<video src="${m.url}" controls playsinline loop></video>` : m.type.startsWith("audio/") ? `<audio src="${m.url}" controls></audio>` : `<img src="${sized(m.url, 1600)}" data-full="${m.url}" alt="" loading="${i ? "lazy" : "eager"}" decoding="async">`}<figcaption>${previews.length > 1 ? `<span>${i + 1} / ${previews.length}</span>` : ""}<button class="btn ghost dl" data-dl="${m.url}" data-name="${esc(m.orig ?? m.name)}" data-size="${m.size ?? ""}">${icon("download")} <span class="dl-t">${tr("Download")}</span></button></figcaption></figure>`).join("")}</div>` : ""}
-      ${downloads.length ? `<div class="r-files">${downloads.map((m) => { const kind = viewKind(m); return `<div class="r-file"><button class="r-main" data-dl="${m.url}" data-name="${esc(m.orig ?? m.name)}" data-size="${m.size ?? ""}">${icon("file")}<span class="fi"><span class="fn">${esc(m.orig ?? m.name)}</span><span class="fm muted">${esc(fileMeta(m))}</span></span><span class="dl">${icon("download")}<span class="dl-t">${tr("Download")}</span></span></button>${kind ? `<button class="btn ghost small rv-view" data-view data-kind="${kind}" data-url="${m.url}" data-name="${esc(m.orig ?? m.name)}" data-size="${m.size ?? ""}">${icon("eye")} ${tr("View")}</button>` : ""}</div>`; }).join("")}</div>` : ""}
-      ${r.status === "pending" ? `
+      ${previews.length ? `<div class="gallery ${previews.length === 1 ? "single" : ""}">${previews.map((m, i) => `<figure>${mediaView(m, i)}<figcaption>${previews.length > 1 ? `<span>${i + 1} / ${previews.length}</span>` : ""}${dlButton(m)}</figcaption></figure>`).join("")}</div>` : ""}
+      ${downloads.length ? `<div class="r-files">${downloads.map(fileRow).join("")}</div>` : ""}
+      <div id="rv-answer"></div>
+    </main>`;
+  $("#back").onclick = () => (history.length > 1 ? history.back() : (nav("#/")));
+  $("#del").onclick = async () => {
+    if (!(await ask(tr("Delete this review?"), tr("It's removed for good, files included."), tr("Delete"), true))) return;
+    try { await api(`/api/review/${id}`, undefined, "DELETE"); S.reviews = S.reviews.filter((x) => x.id !== id); toast(tr("Deleted")); nav("#/"); }
+    catch (e) { toast(e.message, true); }
+  };
+  wireMedia($("main.review"), previews);
+}
+/** One image, video or player. Images and videos open in the full-screen viewer (`i`: place in wireMedia's list);
+ *  a video is only a still until then, so several of them don't compete for the connection. */
+function mediaView(m, i, w = 1600) {
+  return isVideo(m) ? `<button class="v-still" data-v="${i}" aria-label="${tr("Play video")}"><img src="${stillOf(m.url)}" alt="" decoding="async"><span class="vp">${icon("play")}</span></button>`
+    : isAudio(m) ? `<audio src="${m.url}" controls preload="metadata"></audio>`
+    : `<img src="${sized(m.url, w)}" data-v="${i}" alt="" loading="${i ? "lazy" : "eager"}" decoding="async">`;
+}
+const dlButton = (m) => `<button class="btn ghost dl" data-dl="${m.url}" data-name="${esc(m.orig ?? m.name)}" data-size="${m.size ?? ""}">${icon("download")} <span class="dl-t">${tr("Download")}</span></button>`;
+/** Text-like files also get a View button: markdown renders, HTML renders sandboxed, plain text as-is. */
+function viewKind(m) {
+  const name = (m.orig ?? m.name).toLowerCase(), ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "";
+  if (["md", "markdown"].includes(ext) || m.type === "text/markdown") return "md";
+  if (["html", "htm"].includes(ext) || m.type === "text/html") return "html";
+  if (["txt", "text", "log"].includes(ext) || m.type === "text/plain") return "txt";
+  return null;
+}
+function fileRow(m) {
+  const name = m.orig ?? m.name, dot = name.lastIndexOf("."), ext = dot > 0 ? name.slice(dot + 1).toUpperCase() : "", kind = viewKind(m);
+  const meta = [ext, m.size ? fmtSize(m.size) : m.type].filter(Boolean).join(" · ");
+  return `<div class="r-file"><button class="r-main" data-dl="${m.url}" data-name="${esc(name)}" data-size="${m.size ?? ""}">${icon("file")}<span class="fi"><span class="fn">${esc(name)}</span><span class="fm muted">${esc(meta)}</span></span><span class="dl">${icon("download")}<span class="dl-t">${tr("Download")}</span></span></button>${kind ? `<button class="btn ghost small rv-view" data-view data-kind="${kind}" data-url="${m.url}" data-name="${esc(name)}" data-size="${m.size ?? ""}">${icon("eye")} ${tr("View")}</button>` : ""}</div>`;
+}
+/** Wire the media drawn in `box`; `list` is what the data-v numbers count, and what the viewer swipes through. */
+function wireMedia(box, list) {
+  box.querySelectorAll("[data-dl]").forEach((b) => (b.onclick = () => downloadMedia(b.dataset.dl, b.dataset.name || undefined, Number(b.dataset.size) || undefined)));
+  box.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => viewReviewFile(b.dataset.url, b.dataset.name, b.dataset.kind, Number(b.dataset.size) || 0)));
+  markDownloads();
+  const shown = list.filter((m) => !isAudio(m)).map((m) => ({ url: m.url, video: isVideo(m), name: m.orig ?? m.name, size: m.size }));
+  box.querySelectorAll("[data-v]").forEach((e) => (e.onclick = () => lightbox(list[+e.dataset.v].url, shown)));
+  box.querySelectorAll(".v-still img").forEach((img) => (img.onerror = () => { // no still (no ffmpeg on the PC): the browser's own first frame
+    const v = document.createElement("video");
+    v.muted = true; v.playsInline = true; v.preload = "metadata"; v.src = list[+img.parentNode.dataset.v].url + "#t=0.1";
+    img.replaceWith(v);
+  }));
+}
+// One thing plays at a time.
+document.addEventListener("play", (e) => document.querySelectorAll("audio, video").forEach((x) => { if (x !== e.target) x.pause(); }), true);
+
+/** The answer buttons, or the verdict once there is one. */
+function drawAnswer(r) {
+  const box = $("#rv-answer"), id = r.id, sig = JSON.stringify([r.status, r.decision, r.comment, r.closedReason, r.respondedAt && agoPhrase(r.respondedAt)]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.innerHTML = r.status === "pending" ? `
       <div class="answer">
-        <textarea id="rcomment" placeholder="${tr("Comment (optional for approve)…")}">${esc(draft)}</textarea>
+        <textarea id="rcomment" placeholder="${tr("Comment (optional for approve)…")}"></textarea>
         <button class="btn ok block" data-d="approved">${icon("check")} ${tr("Approve")}</button>
         <div class="row">
           <button class="btn warn" data-d="changes">${tr("Request changes")}</button>
@@ -2020,32 +2072,20 @@ async function renderReview(id) {
         ${r.closedReason && r.status !== "answered" ? `<div class="c muted">${esc(r.closedReason)}</div>` : ""}
         <span class="muted" style="font-size:12px;margin-left:6px">${esc(agoPhrase(r.respondedAt))}</span>
         ${r.comment ? `<div class="c">${esc(r.comment)}</div>` : ""}
-      </div>`}
-    </main>`;
-  $("#back").onclick = () => (history.length > 1 ? history.back() : (nav("#/")));
-  $("#del").onclick = async () => {
-    if (!(await ask(tr("Delete this review?"), tr("It's removed for good, files included."), tr("Delete"), true))) return;
-    try { await api(`/api/review/${id}`, undefined, "DELETE"); S.reviews = S.reviews.filter((x) => x.id !== id); toast(tr("Deleted")); nav("#/"); }
-    catch (e) { toast(e.message, true); }
-  };
+      </div>`;
   $("#dismiss")?.addEventListener("click", async () => {
     try { await api(`/api/review/${id}/dismiss`, {}); toast(tr("Dismissed")); await loadState(); }
     catch (e) { toast(e.message, true); }
   });
-  app.querySelectorAll("[data-dl]").forEach((b) => (b.onclick = () => downloadMedia(b.dataset.dl, b.dataset.name || undefined, Number(b.dataset.size) || undefined)));
-  app.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => viewReviewFile(b.dataset.url, b.dataset.name, b.dataset.kind, Number(b.dataset.size) || 0)));
-  markDownloads();
-  const gallery = [...app.querySelectorAll("img[data-full]")].map((x) => x.dataset.full);
-  app.querySelectorAll("img[data-full]").forEach((img) => (img.onclick = () => lightbox(img.dataset.full, gallery)));
-  app.querySelectorAll("[data-d]").forEach((b) => (b.onclick = async () => {
+  box.querySelectorAll("[data-d]").forEach((b) => (b.onclick = async () => {
     const comment = $("#rcomment").value.trim();
     if (b.dataset.d === "changes" && !comment) { $("#rcomment").focus(); return toast(tr("Say what to change"), true); }
-    app.querySelectorAll("[data-d]").forEach((x) => (x.disabled = true)); vibrate(20);
+    box.querySelectorAll("[data-d]").forEach((x) => (x.disabled = true)); vibrate(20);
     try {
       const j = await api(`/api/review/${id}/respond`, { decision: b.dataset.d, comment });
       toast(j.via === "cli" ? tr("Sent to Claude") : j.via === "session" ? tr("Typed into the session") : tr("Saved"));
       await loadState();
-    } catch (e) { toast(e.message, true); app.querySelectorAll("[data-d]").forEach((x) => (x.disabled = false)); }
+    } catch (e) { toast(e.message, true); box.querySelectorAll("[data-d]").forEach((x) => (x.disabled = false)); }
   }));
 }
 
@@ -2110,8 +2150,9 @@ async function downloadMedia(url, nameOverride, size) {
   DOWNLOADS.set(key, window.AwayNative ? setTimeout(() => endDownload(key), 20_000) : 0);
   markDownloads(); vibrate(10); toast(tr("Downloading…"));
   if (window.AwayNative) return void window.AwayNative.download(key, name);
-  if (size > 25_000_000) {
-    // Too big to hold as a blob in memory: let the browser's own downloader stream it (no "Downloaded" toast).
+  if (size > 5_000_000) {
+    // The browser's own downloader saves it as it arrives, instead of all of it going through memory first
+    // (no "Downloaded" toast: it shows the progress itself).
     const a = document.createElement("a");
     a.href = u.href; a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
@@ -2174,75 +2215,139 @@ async function viewReviewFile(url, name, kind, size) {
 
 /** Full-screen view: a sharp 1600px WebP first, the untouched original one tap away.
  *  With a list it's a gallery: swipe (when not zoomed), side arrows or ←/→ to move between images. */
+const videoPos = new Map(); // video URL -> where it was left
+/** Full-screen viewer for images and videos, always at full quality. `list`: what a sideways swipe moves through,
+ *  as {url, video, name, size} or just an image URL. An image opens as its quick 1600 px copy and turns into
+ *  the original as soon as that has arrived, keeping the zoom. */
 function lightbox(src, list = [src]) {
+  list = list.map((x) => (typeof x === "string" ? { url: x } : x));
   const lb = document.createElement("div");
   lb.className = "lightbox";
-  let i = Math.max(0, list.indexOf(src));
+  let i = Math.max(0, list.findIndex((x) => x.url === src));
   const many = list.length > 1;
-  const resizable = (u) => !/\.(gif|svg)(\?|$)/i.test(u) && !/\.(gif|svg)$/i.test(decodeURIComponent(u.split("path=")[1] ?? ""));
-  lb.innerHTML = `<img alt="">
+  const resizable = (u) => !/\.(gif|svg)(\?|$)/i.test(u) && !/\.(gif|svg)$/i.test(decodeURIComponent(u.split("path=")[1] ?? "")) && !u.startsWith("data:");
+  lb.innerHTML = `<i class="spin"></i>
     <button class="icon-btn lb-close" aria-label="${tr("Close")}">${icon("x")}</button>
     <button class="icon-btn lb-dl" aria-label="${tr("Download")}">${icon("download")}</button>
-    ${many ? `<div class="lb-count"></div><button class="lb-nav prev" aria-label="${tr("Previous image")}">${icon("back")}</button><button class="lb-nav next" aria-label="${tr("Next image")}">${icon("back")}</button>` : ""}
-    <button class="btn lb-orig" hidden>${tr("Original quality")}</button>`;
-  const img = lb.querySelector("img"), orig = lb.querySelector(".lb-orig"), count = lb.querySelector(".lb-count");
+    ${many ? `<div class="lb-count"></div><button class="lb-nav prev" aria-label="${tr("Previous")}">${icon("back")}</button><button class="lb-nav next" aria-label="${tr("Next")}">${icon("back")}</button>` : ""}
+    <div class="lb-foot">
+      <button class="btn lb-note" hidden></button>
+      <div class="lb-ctl" hidden><button class="icon-btn lb-play" aria-label="${tr("Play or pause")}"></button><span class="lb-at"></span><input type="range" min="0" max="1" step="any" value="0" aria-label="${tr("Position")}"><span class="lb-len"></span></div>
+    </div>`;
+  const el = (s) => lb.querySelector(s), note = el(".lb-note"), count = el(".lb-count"), dl = el(".lb-dl"), ctl = el(".lb-ctl"), seek = el(".lb-ctl input");
+  let m = null, seeking = null, tapT; // m: the <img> or <video> on screen
   let resetZoom = () => {};
+  const say = (text, run) => { note.hidden = !text; note.textContent = text ?? ""; note.disabled = !run; note.onclick = run ?? null; };
+  const original = (u) => {
+    const full = new Image(), here = () => lb.isConnected && list[i].url === u;
+    const slow = setTimeout(() => here() && say(tr("Loading original…")), 700);
+    full.className = "lb-m"; full.alt = "";
+    full.onload = async () => {
+      clearTimeout(slow);
+      await full.decode().catch(() => {}); // so the swap doesn't flash
+      if (!here()) return;
+      full.style.cssText = m.style.cssText; full.dataset.full = "1";
+      m.replaceWith(full); m = full; say();
+    };
+    full.onerror = () => { clearTimeout(slow); if (here()) say(tr("Couldn't load original"), () => { say(); original(u); }); };
+    full.src = u;
+  };
+  const leave = () => { // stop a video and its download, but remember the place
+    clearTimeout(tapT);
+    if (m?.tagName !== "VIDEO") return;
+    videoPos.set(m.dataset.url, m.currentTime);
+    m.pause(); m.removeAttribute("src"); m.load();
+  };
+  const toggle = () => { if (m?.tagName === "VIDEO") m.paused ? m.play().catch(() => {}) : m.pause(); };
+  const drawCtl = () => {
+    if (m?.tagName !== "VIDEO") return;
+    const state = m.paused && seeking === null ? "play" : "pause", b = el(".lb-play");
+    if (b.dataset.i !== state) { b.dataset.i = state; b.innerHTML = icon(state); }
+    if (seeking === null && m.duration) seek.value = m.currentTime / m.duration;
+    el(".lb-at").textContent = clock(m.currentTime * 1000); el(".lb-len").textContent = m.duration ? clock(m.duration * 1000) : "";
+  };
+  const openVideo = (it) => {
+    const v = document.createElement("video"), busy = (on) => () => m === v && lb.classList.toggle("busy", on);
+    v.playsInline = true; v.loop = true; v.preload = "auto"; v.poster = stillOf(it.url); v.dataset.url = it.url;
+    v.onloadedmetadata = () => { const at = videoPos.get(it.url); if (at && at < v.duration - 0.3) v.currentTime = at; drawCtl(); };
+    v.onplay = v.onpause = v.ontimeupdate = v.onseeked = drawCtl;
+    v.onwaiting = v.onloadstart = busy(true); v.onplaying = v.oncanplay = busy(false);
+    v.onerror = () => { if (m === v && v.getAttribute("src")) { lb.classList.remove("busy"); ctl.hidden = true; say(tr("This phone can't play this video. Tap to download it."), () => downloadMedia(it.url, it.name, it.size)); } };
+    v.src = it.url;
+    return v;
+  };
   const show = (dir = 0) => {
-    resetZoom();
-    const u = list[i];
+    leave(); resetZoom(); say(); lb.classList.remove("busy");
+    const it = list[i], u = it.url, old = m;
     dl.dataset.dl = u; if (lb.isConnected) markDownloads();
-    img.src = resizable(u) ? sized(u, 1600) : u;
-    orig.hidden = !resizable(u); orig.disabled = false; orig.textContent = tr("Original quality");
+    if (it.video) m = openVideo(it);
+    else { m = document.createElement("img"); m.alt = ""; m.src = resizable(u) ? sized(u, 1600) : u; }
+    m.classList.add("lb-m");
+    if (old) old.replaceWith(m); else lb.prepend(m);
+    ctl.hidden = !it.video; seek.value = 0;
+    if (it.video) { drawCtl(); m.play().catch(() => {}); } else if (resizable(u)) original(u);
     if (count) count.textContent = `${i + 1} / ${list.length}`;
-    lb.scrollTo(0, 0);
-    if (dir) { img.style.transition = "none"; img.style.transform = `translateX(${dir * 40}px)`; img.style.opacity = ".3"; requestAnimationFrame(() => { img.style.transition = ""; img.style.transform = ""; img.style.opacity = ""; }); }
+    if (dir) { const e = m; e.style.transition = "none"; e.style.transform = `translateX(${dir * 40}px)`; e.style.opacity = ".3"; requestAnimationFrame(() => { e.style.transition = e.style.transform = e.style.opacity = ""; }); }
   };
+  seek.oninput = () => { // the picture follows the finger; playing goes on where it's let go
+    if (!m.duration) return;
+    if (seeking === null) { seeking = !m.paused; m.pause(); }
+    m.currentTime = seek.value * m.duration;
+  };
+  seek.onchange = () => { const go = seeking; seeking = null; if (go) m.play().catch(() => {}); drawCtl(); };
+  el(".lb-play").onclick = () => { vibrate(6); toggle(); };
   const go = (d) => { if (!many) return; i = (i + d + list.length) % list.length; vibrate(6); show(d); };
-  const close = () => { lb.remove(); removeEventListener("keydown", onKey); };
-  const onKey = (e) => { if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); else if (e.key === "Escape") close(); };
-  addEventListener("keydown", onKey);
-  lb.querySelector(".lb-close").onclick = close;
-  const dl = lb.querySelector(".lb-dl");
-  dl.onclick = () => downloadMedia(list[i]);
-  lb.querySelector(".lb-nav.prev")?.addEventListener("click", (e) => { e.stopPropagation(); go(-1); });
-  lb.querySelector(".lb-nav.next")?.addEventListener("click", (e) => { e.stopPropagation(); go(1); });
-  orig.onclick = () => {
-    const u = list[i];
-    orig.textContent = tr("Loading original…"); orig.disabled = true;
-    const pre = new Image();
-    pre.onload = () => { if (list[i] === u) { img.src = u; orig.hidden = true; } };
-    pre.onerror = () => { orig.textContent = tr("Couldn't load original"); };
-    pre.src = u;
+  // Back closes the viewer, like a sheet (see sheet()).
+  let closed = false;
+  const entry = { n: Date.now() + Math.random(), remove: () => {
+    if (closed) return;
+    closed = true; leave(); lb.remove(); removeEventListener("keydown", onKey);
+    openSheets.splice(openSheets.indexOf(entry), 1);
+    if (!openSheets.length) unlockScroll();
+  } };
+  const close = () => {
+    if (closed) return;
+    entry.remove();
+    if (history.state?.awaySheet !== entry.n) return;
+    let done; backPending = new Promise((r) => (done = r)); backPending.done = done;
+    history.back();
   };
+  const onKey = (e) => { if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); else if (e.key === "Escape") close(); else if (e.key === " ") { e.preventDefault(); toggle(); } };
+  addEventListener("keydown", onKey);
+  el(".lb-close").onclick = close;
+  dl.onclick = () => downloadMedia(list[i].url, list[i].name, list[i].size);
+  el(".lb-nav.prev")?.addEventListener("click", () => go(-1));
+  el(".lb-nav.next")?.addEventListener("click", () => go(1));
   // Zoom and pan are done here, not by the browser: the app's WebView doesn't pinch-zoom a fixed overlay, and
-  // this behaves the same everywhere. Pinch (or wheel / double-tap) zooms around the fingers, one finger pans a
+  // this behaves the same everywhere, for videos too. Pinch (or wheel / double-tap) zooms around the fingers, one finger pans a
   // zoomed image, and at 1× a sideways swipe moves through the gallery.
-  const MAX = 6;
   let sc = 1, tx = 0, ty = 0;
-  const shown = () => { // the picture's size on screen at 1× (the <img> element is the whole viewport, object-fit: contain)
-    const W = lb.clientWidth, H = lb.clientHeight, r = img.naturalWidth / img.naturalHeight || W / H;
+  const wide = () => m.naturalWidth || m.videoWidth || 0;
+  const shown = () => { // the picture's size on screen at 1× (its element is the whole viewport, object-fit: contain)
+    const W = lb.clientWidth, H = lb.clientHeight, r = wide() / (m.naturalHeight || m.videoHeight) || W / H;
     return W / H > r ? { w: H * r, h: H } : { w: W, h: W / r };
   };
+  const maxZoom = () => Math.max(6, (2 * wide()) / (shown().w * devicePixelRatio)); // at least 6×, and up to 2× its real pixels
   const clampPan = () => {
     const d = shown(), mx = Math.max(0, (d.w * sc - lb.clientWidth) / 2), my = Math.max(0, (d.h * sc - lb.clientHeight) / 2);
     tx = Math.min(mx, Math.max(-mx, tx)); ty = Math.min(my, Math.max(-my, ty));
   };
   const apply = (anim = false) => {
     clampPan();
-    img.style.transition = anim ? "transform .18s ease-out" : "none";
-    img.style.transform = sc === 1 && !tx && !ty ? "" : `translate(${tx}px, ${ty}px) scale(${sc})`;
+    m.style.transition = anim ? "transform .18s ease-out" : "none";
+    m.style.transform = sc === 1 && !tx && !ty ? "" : `translate(${tx}px, ${ty}px) scale(${sc})`;
   };
   const zoomAt = (x, y, to, anim = false) => { // keep the point under (x, y) where it is while the scale changes
-    const n = Math.min(MAX, Math.max(1, to)), fx = x - lb.clientWidth / 2, fy = y - lb.clientHeight / 2;
+    const n = Math.min(maxZoom(), Math.max(1, to)), fx = x - lb.clientWidth / 2, fy = y - lb.clientHeight / 2;
     tx = fx - (fx - tx) * (n / sc); ty = fy - (fy - ty) * (n / sc); sc = n;
     apply(anim);
   };
-  resetZoom = () => { sc = 1; tx = ty = 0; img.style.transition = "none"; img.style.transform = ""; };
+  resetZoom = () => { sc = 1; tx = ty = 0; if (m) { m.style.transition = "none"; m.style.transform = ""; } };
   const ptrs = new Map();
   let pinch = null, tap = null, lastTap = null, swipe = null;
   const mid = () => { const [a, b] = [...ptrs.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 }; };
   lb.addEventListener("pointerdown", (e) => {
-    if (e.target.closest("button")) return;
+    if (e.target.closest("button, .lb-foot")) return;
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try { lb.setPointerCapture(e.pointerId); } catch {}
     if (ptrs.size === 2) { const m = mid(); pinch = { d: m.d, sc, tx, ty, x: m.x, y: m.y }; tap = swipe = null; }
@@ -2255,7 +2360,7 @@ function lightbox(src, list = [src]) {
     p.x = e.clientX; p.y = e.clientY;
     if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) tap.moved = true;
     if (ptrs.size === 2 && pinch) {
-      const m = mid(), n = Math.min(MAX * 1.2, Math.max(0.6, pinch.sc * (m.d / pinch.d))), cx = lb.clientWidth / 2, cy = lb.clientHeight / 2;
+      const m = mid(), n = Math.min(maxZoom() * 1.2, Math.max(0.6, pinch.sc * (m.d / pinch.d))), cx = lb.clientWidth / 2, cy = lb.clientHeight / 2;
       sc = n; tx = m.x - cx - (pinch.x - cx - pinch.tx) * (n / pinch.sc); ty = m.y - cy - (pinch.y - cy - pinch.ty) * (n / pinch.sc);
       apply();
     } else if (ptrs.size === 1 && sc > 1) { tx += dx; ty += dy; apply(); }
@@ -2266,12 +2371,12 @@ function lightbox(src, list = [src]) {
     if (ptrs.size) return;
     pinch = null;
     if (sc < 1.02) { sc = 1; tx = ty = 0; apply(true); }
-    else if (sc > MAX) { sc = MAX; apply(true); }
+    else if (sc > maxZoom()) { sc = maxZoom(); apply(true); }
     if (tap && !tap.moved && Date.now() - tap.at < 300) { // a tap: twice in a row toggles 1× / 2.5×
       if (lastTap && Date.now() - lastTap.at < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) {
-        lastTap = null;
+        lastTap = null; clearTimeout(tapT);
         if (sc > 1.05) { sc = 1; tx = ty = 0; apply(true); } else zoomAt(e.clientX, e.clientY, 2.5, true);
-      } else lastTap = { x: e.clientX, y: e.clientY, at: Date.now() };
+      } else { lastTap = { x: e.clientX, y: e.clientY, at: Date.now() }; clearTimeout(tapT); tapT = setTimeout(toggle, 330); } // one tap: play or pause
     } else if (swipe && many && sc <= 1.02) {
       const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
       if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
@@ -2281,10 +2386,9 @@ function lightbox(src, list = [src]) {
   lb.addEventListener("pointerup", up);
   lb.addEventListener("pointercancel", up);
   lb.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(e.clientX, e.clientY, sc * (e.deltaY < 0 ? 1.2 : 1 / 1.2)); }, { passive: false });
-  lb.onclick = (e) => { if (e.target === lb) close(); };
-  show();
+  openSheets.push(entry); history.pushState({ awaySheet: entry.n }, ""); lockScroll();
   document.body.appendChild(lb);
-  markDownloads();
+  show();
 }
 
 // ───────── sheets ─────────

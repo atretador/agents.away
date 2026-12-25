@@ -10,6 +10,15 @@ version is 0.x, minor releases may change behaviour or configuration.
 - A saved chat or session list no longer passes for a current one: a label says "Updating…" until the PC has confirmed
   it, then "Up to date", or "Can't reach your PC · last updated …" with a Retry button.
 - The "Newest" button says "New messages" when some arrived while you were scrolled up.
+- Full-screen images turn into the original by themselves, keeping your zoom, instead of staying a 1600 px copy until
+  you tapped "Original quality". Very large ones zoom in further than 6×.
+- Videos in a review open in the same full-screen viewer, in original quality: pinch or double-tap to zoom, tap to
+  pause, drag the bar to seek, swipe to the next one. Back closes the viewer.
+- Reviews: coming back to the app, or any other review changing, no longer restarts what's playing. Starting one
+  player pauses the others.
+- Reviews: a video shows a still frame and loads when you tap it, so several of them open quickly (needs `ffmpeg` on
+  the PC; without it the browser loads their first frames, as before).
+- Downloads over 5 MB (was 25 MB) go straight to the browser's downloader instead of through memory first.
 
 ## 0.5.2 — 2026-12-24
 

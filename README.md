@@ -81,7 +81,7 @@ its notifications straight from them, with no push service in between.
 - Linux with a systemd user session (Arch, Debian/Ubuntu, Fedora… tested on Arch).
 - [Bun](https://bun.sh) ≥ 1.1, `tmux` ≥ 3.2, `openssl`.
 - At least one coding agent: [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude` on your PATH), [OpenCode](https://opencode.ai), [pi](https://pi.dev) (`pi` on your PATH) or [Codex](https://developers.openai.com/codex/cli) (`codex` on your PATH). Any combination works.
-- Optional: `ripgrep` (search), `qrencode` (QR codes when pairing).
+- Optional: `ripgrep` (search), `qrencode` (QR codes when pairing), `ffmpeg` (still frames of videos in reviews).
 - A phone on the same network as the PC, or connected to it over a VPN. Android/Chrome works best;
   iOS needs the app added to the Home Screen before it can receive notifications (iOS 16.4+).
 

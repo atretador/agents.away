@@ -12,7 +12,7 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
   which are served to the browser straight from `node_modules` under `/vendor/`. Add a dependency only
   when there is a strong reason.
 - Linux + systemd user service only. External tools: `tmux`, `openssl`, optionally `rg`, `qrencode`,
-  `opencode`.
+  `ffmpeg`, `opencode`.
 - Nothing machine- or user-specific in the repo: no absolute home paths, IPs, hostnames, usernames
   or secrets. Paths come from `src/config.ts` (`HOME`, `CFG_DIR`, `DATA_DIR`, env overrides).
 - Secrets live outside the repo: `~/.config/agents-away/config.json` (local API token, VAPID keys) and
@@ -41,7 +41,7 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
 | `src/opencode.ts` | OpenCode HTTP API client (sessions, messages, prompt, permissions, question forms, context %, child-session subagents, session terminals, SSE events, model catalog + recent models) |
 | `src/octui.ts` | OpenCode's screen for the Terminal tab: a hidden tmux session per watched OpenCode session, closed when idle |
 | `src/reviews.ts` | Image reviews: storage, long-poll waiters |
-| `src/images.ts` | WebP variants (360/800/1600) with an on-disk cache |
+| `src/images.ts` | WebP variants (360/800/1600) and still frames of videos (`ffmpeg`, `?still=1`), with an on-disk cache |
 | `src/extras.ts` | Per-session prefs (name/pin/mute), git changes, transcript search (ripgrep) |
 | `src/subagents.ts` | Context-window % (tail of the transcript) and subagents: `<project>/<sessionId>/subagents/agent-<id>.jsonl` + `.meta.json`, status from the meta file and the parent's `<task-notification>`s |
 | `src/auth.ts` | Phone sign-in: one-time pairing codes (10 min), per-device sessions with sliding expiry (`settings.signInDays`), device list / sign-out |
@@ -132,6 +132,10 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
 - **Reviews:** `agents-away review` long-polls `/review/:id/wait`. If it times out, the answer is later
   bracketed-pasted into the session as `[Phone review of "…" (id …)] …` (OpenCode: posted as a message;
   the CLI finds the session from `CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`).
+- **Review page and viewer:** `renderReview` builds the page once per visit (`buildReview`) and afterwards only touches the
+  parts that changed (`drawAnswer`), so players keep playing; never rebuild it from a state update. `lightbox` always ends
+  on the original file (users zoom in to judge detail): the 1600 px copy is only there while the original loads, and
+  videos are never re-encoded. It registers in `openSheets`, so Back closes it.
 - **Skill:** `agents-away skill install|uninstall|status [--claude|--opencode|--pi|--codex]` copies
   `skills/agents-away-review` to `~/.claude/skills`; OpenCode loads that folder too, so it only gets its
   own copy (`~/.config/opencode/skills`) when it can't see the Claude one. pi loads only

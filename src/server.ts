@@ -24,7 +24,7 @@ import { setPushTap, type PushPayload } from "./push";
 import { addSubscription, removeSubscription, pushAll, subscriptionCount, type PushPayload } from "./push";
 import * as R from "./reviews";
 import { getPref, setPref, gitChanges, localImage, search } from "./extras";
-import { serveImage, serveDownload, variant, prewarm } from "./images";
+import { serveImage, serveDownload, variant, prewarm, videoStill, prewarmStills } from "./images";
 import * as OC from "./opencode";
 import * as Auth from "./auth";
 import { startUpdateChecks, newerRelease, loadState as updateState, REPO } from "./updates";
@@ -1290,6 +1290,10 @@ Bun.serve<WsData>({
         const f = r.files.find((x) => x.name === name)!;
         // Images/videos/audio preview (images also resize); any other file is only ever a download —
         // except ?view=1 on a text-like file, which serves it inline for the app's sandboxed viewer.
+        if (f.type.startsWith("video/") && url.searchParams.get("still") === "1") {
+          const still = await videoStill(fp);
+          return still ? serveImage(req, still, "image/webp", null, true) : new Response("no still", { status: 404, headers: { "cache-control": "no-store" } });
+        }
         if (R.isPreviewable(f.type)) return serveImage(req, fp, f.type, url.searchParams.get("w"), true);
         const kind = url.searchParams.get("view") === "1" ? R.textKind(f.type, f.orig ?? f.name) : null;
         if (kind) return serveDownload(req, fp, kind === "html" ? "text/html; charset=utf-8" : "text/plain; charset=utf-8", f.orig ?? f.name, true);
@@ -1420,6 +1424,7 @@ Bun.serve({
         // Notification picture first (the phone fetches it right away), then thumbnails + full views.
         if (img) await variant(R.filePath(r, img.name)!, 800);
         prewarm(r.files.filter((f) => f.type.startsWith("image/")).map((f) => R.filePath(r, f.name)!));
+        prewarmStills(r.files.filter((f) => f.type.startsWith("video/")).map((f) => R.filePath(r, f.name)!));
         await pushAll({
           kind: "review", reviewId: r.id, tag: "r-" + r.id,
           title: `Review: ${r.title}`,

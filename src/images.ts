@@ -23,27 +23,52 @@ export function snapWidth(w: string | null): number | null {
 
 const inflight = new Map<string, Promise<string | null>>();
 
+/** `make` writes `out` once, however many requests want it at the same time. Null when it can't. */
+function cached(out: string, make: () => Promise<unknown>): Promise<string | null> {
+  if (existsSync(out)) return Promise.resolve(out);
+  let p = inflight.get(out);
+  if (!p) {
+    p = make().then(() => out).catch((e) => { console.error("image", e.message); return null; }).finally(() => inflight.delete(out));
+    inflight.set(out, p);
+  }
+  return p;
+}
+const cachePath = (src: string, st: { mtimeMs: number; size: number }, what: string | number) =>
+  join(CACHE, createHash("sha1").update(`${src}|${st.mtimeMs}|${st.size}|${what}`).digest("hex").slice(0, 24) + ".webp");
+
 /** Path to a cached WebP of `src` at width `w` (never upscaled), or null if it can't/shouldn't be resized. */
 export async function variant(src: string, w: number): Promise<string | null> {
   if (!RESIZABLE.has(extname(src).toLowerCase())) return null;
   let st;
   try { st = statSync(src); } catch { return null; }
-  const key = createHash("sha1").update(`${src}|${st.mtimeMs}|${st.size}|${w}`).digest("hex").slice(0, 24);
-  const out = join(CACHE, `${key}.webp`);
-  if (existsSync(out)) return out;
-  let p = inflight.get(out);
-  if (!p) {
-    p = sharp(src, { limitInputPixels: 120_000_000 })
-      .rotate() // respect EXIF orientation (phone photos)
-      .resize({ width: w, withoutEnlargement: true })
-      .webp({ quality: QUALITY[w] ?? 80, effort: 3 })
-      .toFile(out)
-      .then(() => out)
-      .catch((e) => { console.error("resize failed", src, e.message); return null; })
-      .finally(() => inflight.delete(out));
-    inflight.set(out, p);
-  }
-  return p;
+  const out = cachePath(src, st, w);
+  return cached(out, () => sharp(src, { limitInputPixels: 120_000_000 })
+    .rotate() // respect EXIF orientation (phone photos)
+    .resize({ width: w, withoutEnlargement: true })
+    .webp({ quality: QUALITY[w] ?? 80, effort: 3 })
+    .toFile(out));
+}
+
+const FFMPEG = Bun.which("ffmpeg");
+const noStill = new Set<string>(); // videos ffmpeg couldn't read: don't try again on every request
+/** Path to a cached still (WebP) of a video, or null without ffmpeg or when it can't read the file. */
+export async function videoStill(src: string): Promise<string | null> {
+  if (!FFMPEG) return null;
+  let st;
+  try { st = statSync(src); } catch { return null; }
+  const out = cachePath(src, st, "still");
+  if (noStill.has(out)) return null;
+  const made = await cached(out, async () => {
+    // `thumbnail` picks a typical frame of the first 50 (a fade-in starts black). Local files only: a playlist
+    // dressed up as a video must not make ffmpeg fetch anything.
+    const p = Bun.spawn([FFMPEG, "-v", "error", "-nostdin", "-threads", "2", "-protocol_whitelist", "file", "-i", "file:" + src,
+      "-vf", "thumbnail=50,scale='min(1280,iw)':-2", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"], { stdout: "pipe", stderr: "ignore", timeout: 20_000 });
+    const png = await new Response(p.stdout).arrayBuffer();
+    if (!png.byteLength) throw new Error("no still from " + src);
+    await sharp(png).webp({ quality: 78, effort: 3 }).toFile(out);
+  });
+  if (!made) noStill.add(out);
+  return made;
 }
 
 /** Warm the cache in the background (e.g. right after a review arrives). */
@@ -51,6 +76,10 @@ export function prewarm(paths: string[], widths: number[] = [360, 1600]) {
   (async () => {
     for (const w of widths) for (const p of paths) await variant(p, w);
   })().catch(() => {});
+}
+/** The same for the stills of videos. */
+export function prewarmStills(paths: string[]) {
+  (async () => { for (const p of paths) await videoStill(p); })().catch(() => {});
 }
 
 /** Serve a file as a download (an attachment, never inline unless `inline` — for a sandboxed in-app view), with ETag/304 support. */
