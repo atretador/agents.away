@@ -316,11 +316,26 @@ images["0.md"] = Buffer.from(notesMd);
 images["1.html"] = Buffer.from(reportHtml);
 images["2.txt"] = Buffer.from(buildLog);
 const textMedia = (id: string, items: [string, string, string][]) => items.map(([name, orig, type]) => ({ name, orig, type, size: images[name].length, url: `/media/${id}/${name}` }));
+// Pick groups: four app icons and three start-up sounds (short generated tones).
+const iconArt: [string, string][] = [["moon", '<path d="M330 150a190 190 0 1 0 40 260A160 160 0 0 1 330 150z" fill="#ffd9a0"/>'], ["signal", '<g fill="none" stroke="#ffd9a0" stroke-width="34" stroke-linecap="round"><path d="M150 330a150 150 0 0 1 212 0M100 270a220 220 0 0 1 312 0"/></g><circle cx="256" cy="372" r="26" fill="#ffd9a0"/>'],
+  ["prompt", '<path d="M150 170l90 86-90 86M270 350h100" fill="none" stroke="#ffd9a0" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>'], ["orbit", '<circle cx="256" cy="256" r="70" fill="#ffd9a0"/><ellipse cx="256" cy="256" rx="180" ry="70" fill="none" stroke="#ffd9a0" stroke-width="20" transform="rotate(-28 256 256)"/>']];
+for (const [i, [name, art]] of iconArt.entries()) images[`icon-${name}.png`] = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" rx="112" fill="${["#2b2350", "#17405a", "#1f2a24", "#5a2333"][i]}"/>${art}</svg>`)).png().toBuffer();
+const tones: Record<string, number[]> = { "dawn.wav": [392, 494, 587], "pulse.wav": [330, 330, 440], "glass.wav": [880, 1175, 1568] };
+for (const [name, notes] of Object.entries(tones)) {
+  const rate = 16000, wav = Buffer.alloc(44 + rate * notes.length * 2);
+  wav.write("RIFF", 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(wav.length - 44, 40);
+  for (let i = 0; i < rate * notes.length; i++) wav.writeInt16LE(Math.round(Math.sin((2 * Math.PI * notes[Math.floor(i / rate)] * i) / rate) * 9000 * Math.exp((-3 * (i % rate)) / rate)), 44 + i * 2);
+  images[name] = wav;
+}
+const pickMedia = [...iconArt.map(([n]) => [`icon-${n}.png`, "image/png", 0] as const), ...Object.keys(tones).map((n) => [n, "audio/wav", 1] as const)]
+  .map(([name, type, group]) => ({ name, orig: name, type, group, size: images[name].length, url: `/media/r-pick/${name}` }));
 const reviews = [
   { id: "r-hero", title: "Landing page hero — mobile spacing v3", message: "Light and dark versions. Is the CTA strong enough now, and does the headline wrap nicely?", files: [], media: media("r-hero", ["hero-light.png", "hero-dark.png"]), createdAt: now - 3 * min, session: { id: "s-landing", name: "Landing page redesign", cwd: "/home/demo/code/site" }, status: "pending", deliverToSession: false },
   { id: "r-palette", title: "Dark mode palette", message: "Five accent candidates for the dashboard charts.", files: [], media: media("r-palette", ["palette.png"]), createdAt: now - 140 * min, session: { id: "s-landing", name: "Landing page redesign" }, status: "answered", decision: "approved", comment: "Go with the purple one", respondedAt: now - 130 * min, deliverToSession: false },
   { id: "r-build", title: "Build 42 — debug APK", message: "Download and install this one to check the new login flow.", files: [], media: [{ name: "0.apk", orig: "app-debug.apk", type: "application/vnd.android.package-archive", size: apkBytes.length, url: "/media/r-build/0.apk" }], createdAt: now - 20 * min, session: { id: "s-landing", name: "Landing page redesign" }, status: "pending", deliverToSession: false },
   { id: "r-notes", title: "Build 42 notes & report", message: "Read the notes, check the HTML report (its script must not run), skim the log.", files: [], media: textMedia("r-notes", [["0.md", "release-notes.md", "text/markdown"], ["1.html", "report.html", "text/html"], ["2.txt", "build.log", "text/plain"]]), createdAt: now - 10 * min, session: { id: "s-landing", name: "Landing page redesign" }, status: "pending", deliverToSession: false },
+  { id: "r-pick", title: "App icon and start-up sound", message: "Pick what goes into the build. More than one is fine: I'll make variants of those.", files: [], groups: [{ name: "Icon" }, { name: "Start-up sound" }], media: pickMedia, createdAt: now - 12 * min, session: { id: "s-landing", name: "Landing page redesign", cwd: "/home/demo/code/site" }, status: "pending", deliverToSession: false },
 ];
 
 // ───────── server ─────────
@@ -400,7 +415,7 @@ Bun.serve({
     if ((m = p.match(/^\/api\/review\/([\w-]+)$/))) return json(reviews.find((r) => r.id === m![1]) ?? {});
     if ((m = p.match(/^\/media\/[\w-]+\/([\w.-]+)$/)) && images[m[1]]) {
       const ext = m[1].slice(m[1].lastIndexOf("."));
-      const types: Record<string, string> = { ".apk": "application/vnd.android.package-archive", ".md": "text/markdown", ".html": "text/html", ".txt": "text/plain" };
+      const types: Record<string, string> = { ".apk": "application/vnd.android.package-archive", ".md": "text/markdown", ".html": "text/html", ".txt": "text/plain", ".wav": "audio/wav" };
       return new Response(images[m[1]], { headers: { "content-type": types[ext] ?? "image/png", ...(ext === ".apk" ? { "content-disposition": 'attachment; filename="app-debug.apk"' } : {}), "cache-control": "max-age=3600" } });
     }
     if (p === "/agents-away.apk") return new Response(apkBytes, { headers: { "content-type": "application/vnd.android.package-archive", "content-disposition": `attachment; filename="agents-away-${demoVersion}.apk"` } });

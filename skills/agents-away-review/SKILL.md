@@ -1,13 +1,13 @@
 ---
 name: agents-away-review
-description: Send images, short videos (screenshots, renders, model previews, UI mockups, charts) or any other file (a build, zip, apk, binary…) to the user's phone through Agents Away for them to approve, reject or comment on, and get their answer back. Use when the user asks to review/approve something on their phone, says they're away from the PC, or wants visual sign-off before you continue; also `agents-away notify` for a plain heads-up push.
+description: Send images, short videos (screenshots, renders, model previews, UI mockups, charts) or any other file (a build, zip, apk, binary…) to the user's phone through Agents Away for them to approve, reject or comment on, or groups of options (images, audio, videos) to pick from, and get their answer back. Use when the user asks to review/approve something or choose between variants on their phone, says they're away from the PC, or wants visual sign-off before you continue; also `agents-away notify` for a plain heads-up push.
 ---
 
 # Phone review via Agents Away
 
 Agents Away is the user's self-hosted phone companion (CLI `agents-away`, server runs as the `agents-away` systemd user service). It
 pushes a notification to the user's phone; they answer with **Approve**, **Request
-changes** (with a comment) or **Reject**.
+changes** (with a comment) or **Reject**, or by picking from the options you sent.
 
 ## Send something for review
 
@@ -30,6 +30,32 @@ agents-away review -t "Short title" -m "What to check / the question" path/to/a.
   continue other work or end your turn and pick it up then.
 - `--async` (or `-w 0`) sends without waiting; the answer arrives later as that message.
 - Use `-w <seconds>` for a shorter wait.
+
+## Let the user pick between options
+
+When there are variants to choose from, send them as groups instead of asking for a comment like "the second one":
+
+```bash
+agents-away review -t "Main menu audio" -m "Pick what ships" \
+  -g "Menu music" calm.ogg tense.ogg retro.ogg \
+  -g "Hit sound" hit1.wav hit2.wav
+agents-away review --pick -t "Logo" -m "Which direction?" logo-a.png logo-b.png logo-c.png   # one group, no name
+```
+
+- `-g <name>` starts a group and the files after it are its options; every file must be in a group. One decision per
+  group ("Menu music", "Hit sound"), and use `-m` for what to weigh up. Images, videos and audio work best.
+- The user ticks **one or more** options per group, or "None of these", and can add a comment. If you need exactly one,
+  say so in the message, and ask again only if they still ticked several.
+- The answer lists every group, with the option's letter on the phone and the path you gave:
+
+  ```
+  Review <id>: PICKED
+  Menu music: A (calm.ogg), C (retro.ogg)
+  Hit sound: NONE OF THESE
+  Comment: …
+  ```
+
+  `REJECTED` means none of any group. Waiting, `--async` and late answers work as above.
 
 ## Keep the pending list clean — withdraw settled reviews
 

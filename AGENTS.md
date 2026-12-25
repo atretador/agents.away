@@ -40,7 +40,7 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
 | `src/tmux.ts` | tmux wrapper: list panes, capture, send keys/text (bracketed paste), prompt/menu detection, new sessions |
 | `src/opencode.ts` | OpenCode HTTP API client (sessions, messages, prompt, permissions, question forms, context %, child-session subagents, session terminals, SSE events, model catalog + recent models) |
 | `src/octui.ts` | OpenCode's screen for the Terminal tab: a hidden tmux session per watched OpenCode session, closed when idle |
-| `src/reviews.ts` | Image reviews: storage, long-poll waiters |
+| `src/reviews.ts` | File reviews: storage, pick groups, the answer's text, long-poll waiters |
 | `src/images.ts` | WebP variants (360/800/1600) and still frames of videos (`ffmpeg`, `?still=1`), with an on-disk cache |
 | `src/extras.ts` | Per-session prefs (name/pin/mute), git changes, transcript search (ripgrep) |
 | `src/subagents.ts` | Context-window % (tail of the transcript) and subagents: `<project>/<sessionId>/subagents/agent-<id>.jsonl` + `.meta.json`, status from the meta file and the parent's `<task-notification>`s |
@@ -131,7 +131,13 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
   {path, oldString, newString}, write, read, webfetch, execute, patch).
 - **Reviews:** `agents-away review` long-polls `/review/:id/wait`. If it times out, the answer is later
   bracketed-pasted into the session as `[Phone review of "…" (id …)] …` (OpenCode: posted as a message;
-  the CLI finds the session from `CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`).
+  the CLI finds the session from `CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`). Only a pending review can be
+  answered (409 otherwise): an old notification must not reopen a withdrawn one.
+- **Pick groups** (`review -g <name> files… [-g …]`, `--pick`): `review.groups [{name}]`, each file's `group` index and
+  `src` (the path the agent gave). The phone answers `{decision: "picked", picks: [[file name…] per group]}` ([] = none of
+  these; none anywhere is stored as `rejected`), checked by `checkPicks`; `approved` is refused, and their notification
+  has no Approve action. `decisionText` writes the answer for both the CLI and typed-in messages. On the phone the ticks
+  live in `pickDrafts` until sent.
 - **Review page and viewer:** `renderReview` builds the page once per visit (`buildReview`) and afterwards only touches the
   parts that changed (`drawAnswer`), so players keep playing; never rebuild it from a state update. `lightbox` always ends
   on the original file (users zoom in to judge detail): the 1600 px copy is only there while the original loads, and

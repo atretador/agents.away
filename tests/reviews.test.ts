@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import { createReview, getReview, filePath, isPreviewable, textKind } from "../src/reviews";
+import { createReview, getReview, filePath, isPreviewable, textKind, parseGroups, checkPicks, decisionText, optionLetter } from "../src/reviews";
 import { serveDownload } from "../src/images";
 
 const file = (name: string, bytes: string | Uint8Array, type = "") => new File([bytes as any], name, { type });
@@ -107,5 +107,48 @@ describe("serveDownload", () => {
 
   test("404 for a missing file", () => {
     expect(serveDownload(new Request("https://x/"), "/no/such/file.apk", "application/octet-stream", "x.apk").status).toBe(404);
+  });
+});
+
+describe("pick groups", () => {
+  const groups = (list: object[], n: number) => parseGroups(JSON.stringify(list), n);
+  const sounds = async () => createReview({
+    title: "t", message: "", session: null, srcs: ["v1/calm.ogg", "v2/calm.ogg", "hit.wav"],
+    files: [file("calm.ogg", "1", "audio/ogg"), file("calm.ogg", "2", "audio/ogg"), file("hit.wav", "3", "audio/wav")],
+    groups: groups([{ name: "Menu music", count: 2 }, { name: "Hit sound", count: 1 }], 3),
+  });
+
+  test("files are dealt out to the groups in order", () => {
+    expect(groups([{ name: "A", count: 2 }, { name: "B", count: 1 }], 3)).toEqual({ groups: [{ name: "A" }, { name: "B" }], of: [0, 0, 1] });
+    expect(groups([{ name: "", count: 2 }], 2).groups).toEqual([{ name: "" }]);
+    expect(groups([{ name: "A", count: 1 }, { count: 1 }], 2).groups[1]).toEqual({ name: "Group 2" });
+  });
+  test("groups that don't add up are refused", () => {
+    for (const [list, n] of [[[], 1], [[{ name: "A", count: 0 }], 1], [[{ name: "A", count: 1 }], 2], [[{ name: "A", count: 3 }], 2], [[{ name: "A", count: 1.5 }], 2], [{ name: "A" }, 1]] as [any, number][])
+      expect(() => groups(list, n)).toThrow();
+    expect(() => parseGroups("not json", 1)).toThrow();
+  });
+  test("picks must be files of their own group", async () => {
+    const r = await sounds();
+    expect(checkPicks(r, [["1.ogg", "0.ogg"], []])).toEqual([["0.ogg", "1.ogg"], []]);
+    for (const bad of [undefined, [], [["0.ogg"]], [["2.wav"], []], [["0.ogg"], null], [["../meta.json"], []]]) expect(checkPicks(r, bad)).toBeNull();
+    expect(checkPicks(await review([file("a.png", "x")]), [["0.png"]])).toBeNull();
+  });
+  test("the answer names each pick by letter and the path the agent gave", async () => {
+    const r = { ...(await sounds()), decision: "picked" as const, picks: [["1.ogg"], []], comment: "Louder,\nplease" };
+    expect(decisionText(r)).toBe("PICKED\nMenu music: B (v2/calm.ogg)\nHit sound: NONE OF THESE\nComment: Louder,\nplease");
+    expect(decisionText({ ...r, comment: undefined }, " — ")).toBe("PICKED — Menu music: B (v2/calm.ogg) — Hit sound: NONE OF THESE");
+    const one = await createReview({ title: "t", message: "", session: null, files: [file("a.png", "1"), file("b.png", "2")], groups: groups([{ name: "", count: 2 }], 2) });
+    expect(decisionText({ ...one, decision: "picked", picks: [["0.png", "1.png"]] })).toBe("PICKED: A (a.png), B (b.png)");
+    expect([optionLetter(0), optionLetter(25), optionLetter(26)]).toEqual(["A", "Z", "27"]);
+  });
+  test("group names and paths can't carry control characters into a terminal", async () => {
+    const r = await createReview({ title: "t", message: "", session: null, srcs: ["a\x1b[201~\r.png"], files: [file("a.png", "1")], groups: groups([{ name: "x\x1b[201~\ny", count: 1 }], 1) });
+    expect(decisionText({ ...r, decision: "picked", picks: [["0.png"]] }, " — ")).toBe("PICKED — x [201~ y: A (a [201~ .png)");
+  });
+  test("plain answers read as before", async () => {
+    const r = await review([file("a.png", "x")]);
+    expect(decisionText({ ...r, decision: "approved" })).toBe("APPROVED");
+    expect(decisionText({ ...r, decision: "changes", comment: "bigger" })).toBe("CHANGES REQUESTED\nComment: bigger");
   });
 });

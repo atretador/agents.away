@@ -129,6 +129,11 @@ await p.context().close();
 p = await phone("light");
 await p.goto(BASE + "/#/review/r-hero"); await p.waitForTimeout(1500);
 await shot(p, "review");
+// …and a review with pick groups
+await p.goto(BASE + "/#/review/r-pick"); await p.waitForTimeout(1200);
+await p.locator('.pg[data-g="0"] input').nth(0).check(); await p.locator('.pg[data-g="0"] input').nth(2).check(); await p.locator('.pg[data-g="1"] input').nth(1).check();
+await p.evaluate(() => (document.activeElement as HTMLElement)?.blur()); await p.evaluate(() => window.scrollTo(0, 0));
+await shot(p, "pick");
 await p.context().close();
 
 // OpenCode (README "OpenCode" section): its own theme, the free DeepSeek V4.1 model

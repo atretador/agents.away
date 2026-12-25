@@ -124,6 +124,9 @@ function usage() {
       -m, --message <text>   What to look at / the question to answer
       -w, --wait <seconds>   How long to block for an answer (default 540, max 600)
       --async                Don't wait; the answer is typed into this session later
+      -g, --group <name>     The files after it are options of this group: the user ticks one or more per
+                             group, or "None of these", instead of approving. Repeat for more groups
+      --pick                 The same with a single group without a name
   agents-away review --list                Pending reviews sent from this session
   agents-away review --withdraw <id> [reason]   Take back a review the conversation already settled
   agents-away notify <title> [body]        Send a plain push notification
@@ -176,25 +179,43 @@ function ancestorSessionId(): string {
 
 async function review(args: string[]) {
   let title = "", message = "", wait = 540, async = false;
-  const files: string[] = [];
+  const files: string[] = [], groups: { name: string; count: number }[] = [];
+  let pick = false;
+  const fail = (why: string): never => { console.error("agents-away review: " + why); process.exit(2); };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "-t" || a === "--title") title = args[++i] ?? "";
     else if (a === "-m" || a === "--message") message = args[++i] ?? "";
     else if (a === "-w" || a === "--wait") wait = Math.min(600, Math.max(0, Number(args[++i] ?? 540)));
     else if (a === "--async") async = true;
+    else if (a === "--pick") pick = true;
+    else if (a === "-g" || a === "--group") {
+      const name = (args[++i] ?? "").trim();
+      if (!name) fail("-g needs a group name, then its files");
+      if (statSync(resolve(name), { throwIfNoEntry: false })?.isFile()) fail(`"${name}" is a file: give the group a name first, as in -g "Menu music" ${name} …`);
+      if (files.length && !groups.length) fail("with -g, every file belongs to a group: put the first -g before the files");
+      groups.push({ name, count: 0 });
+    }
     else if (a === "--withdraw") { await withdraw(args[++i], args.slice(i + 1)); return; }
     else if (a === "--list") { await listPending(); return; }
     else if (a === "-h" || a === "--help") { usage(); return; }
-    else files.push(a);
+    else { files.push(a); if (groups.length) groups[groups.length - 1].count++; }
   }
+  const empty = groups.find((g) => !g.count);
+  if (empty) fail(`group "${empty.name}" has no files`);
+  if (pick && !groups.length) groups.push({ name: "", count: files.length });
   if (!files.length) { console.error("agents-away review: give at least one file"); process.exit(2); }
   const fd = new FormData();
+  let total = 0;
   for (const f of files) {
     const p = resolve(f);
     if (!existsSync(p) || !statSync(p).isFile()) { console.error(`agents-away review: no such file: ${f}`); process.exit(2); }
     fd.append("file", Bun.file(p), basename(p));
+    total += statSync(p).size;
   }
+  if (total > 500 * 1024 * 1024) fail(`these files are ${Math.round(total / 1024 / 1024)} MB together; the limit is 500 MB. Send fewer at a time.`);
+  fd.append("srcs", JSON.stringify(files));
+  if (groups.length) fd.append("groups", JSON.stringify(groups));
   fd.append("title", title || basename(files[0]));
   fd.append("message", message);
   fd.append("pane", process.env.TMUX_PANE ?? "");
@@ -203,10 +224,13 @@ async function review(args: string[]) {
   fd.append("session_id", process.env.CLAUDE_CODE_SESSION_ID || process.env.OPENCODE_SESSION_ID || process.env.CODEX_THREAD_ID || ancestorSessionId());
   if (async || wait === 0) fd.append("async", "1");
   let res: Response;
-  try { res = await call("/review", { method: "POST", body: fd }, 30000); }
-  catch { console.error("agents-away review: the Agents Away server isn't running (systemctl --user start agents-away)"); process.exit(1); }
-  const out = await res.json() as any;
-  if (!res.ok) { console.error("agents-away review: " + out.error); process.exit(1); }
+  try { res = await call("/review", { method: "POST", body: fd }, 60_000 + total / 5000); }
+  catch (e: any) {
+    console.error("agents-away review: " + (e?.name === "TimeoutError" ? "sending the files took too long; try fewer or smaller ones" : "the Agents Away server isn't running (systemctl --user start agents-away)"));
+    process.exit(1);
+  }
+  const out = await res.json().catch(() => ({})) as any;
+  if (!res.ok) { console.error("agents-away review: " + (out.error ?? (res.status === 413 ? "the files are too large" : `the server answered ${res.status}`))); process.exit(1); }
   const id = out.id;
   if (async || wait === 0) {
     console.log(`Sent review ${id} to the phone. The answer will be typed into this session as a message when the user responds.`);
@@ -221,9 +245,7 @@ async function review(args: string[]) {
       const r = await call(`/review/${id}/wait?timeout=${chunk}`, {}, (chunk + 10) * 1000);
       const j = await r.json() as any;
       if (j.status === "answered") {
-        const d = j.decision === "approved" ? "APPROVED" : j.decision === "rejected" ? "REJECTED" : "CHANGES REQUESTED";
-        console.log(`Review ${id}: ${d}`);
-        if (j.comment) console.log(`Comment: ${j.comment}`);
+        console.log(`Review ${id}: ${j.answer ?? String(j.decision).toUpperCase()}`);
         return;
       }
       if (j.status === "dismissed" || j.status === "withdrawn") {

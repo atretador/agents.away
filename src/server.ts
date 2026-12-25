@@ -304,7 +304,7 @@ function pendingNotifications(): PushPayload[] {
   for (const r of R.listReviews()) {
     if (r.status !== "pending") continue;
     out.push({ kind: "review", reviewId: r.id, tag: "r-" + r.id, title: `Review: ${r.title}`, body: r.message || `${r.files.length} file(s) to look at`,
-      url: `/#/review/${r.id}`, actions: [{ action: "review-approve", title: "Approve" }, { action: "open", title: "Comment" }] });
+      url: `/#/review/${r.id}`, actions: reviewActions(r) });
   }
   return out;
 }
@@ -461,6 +461,9 @@ OC.subscribe(async (type, data) => {
 
 // ───────────────────────── reviews ─────────────────────────
 
+/** A pick review has no plain Approve, so its notification only opens it. */
+const reviewActions = (r: R.Review) => (r.groups ? [{ action: "open", title: "Pick" }] : [{ action: "review-approve", title: "Approve" }, { action: "open", title: "Comment" }]);
+
 function reviewSummary(r: R.Review) {
   const { key, ...rest } = r;
   return {
@@ -479,7 +482,7 @@ async function deliverReview(r: R.Review) {
   if (r.deliverToSession && r.session?.id && isOc(r.session.id)) {
     // OpenCode: post the answer as a message (queued if it's mid-step).
     try {
-      await OC.prompt(r.session.id, `[Phone review of "${oneLine(r.title)}" (id ${r.id})] ${R.decisionText(r).replace("\n", " — ")}`, sessions.get(r.session.id)?.status === "working");
+      await OC.prompt(r.session.id, `[Phone review of "${oneLine(r.title)}" (id ${r.id})] ${R.decisionText(r, " — ")}`, sessions.get(r.session.id)?.status === "working");
       r.delivered = true; R.save(r);
       return "session";
     } catch (e) { console.error("deliver review (opencode)", e); return "stored"; }
@@ -488,7 +491,7 @@ async function deliverReview(r: R.Review) {
   const s = r.session.id ? sessions.get(r.session.id) : undefined;
   const socket = s?.tmux?.socket ?? r.session.socket;
   const pane = s?.tmux?.pane ?? r.session.pane;
-  const msg = `[Phone review of "${oneLine(r.title)}" (id ${r.id})] ${R.decisionText(r).replace("\n", " — ")}`;
+  const msg = `[Phone review of "${oneLine(r.title)}" (id ${r.id})] ${R.decisionText(r, " — ")}`;
   try {
     await sendText(socket, pane, msg, true);
     r.delivered = true; R.save(r);
@@ -1216,7 +1219,14 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
     const r = R.getReview(mm[1]);
     if (!r) return err("not found", 404);
     const b = await body();
-    if (!["approved", "changes", "rejected"].includes(b.decision)) return err("bad decision");
+    // An old notification or a second phone: the first answer (or the withdrawal) stands.
+    if (r.status !== "pending") return err(r.status === "answered" ? "This review was already answered" : `This review was ${r.status}`, 409);
+    if (!(r.groups ? ["picked", "rejected"] : ["approved", "changes", "rejected"]).includes(b.decision)) return err(r.groups ? "Open this review to pick" : "bad decision");
+    if (b.decision === "picked") {
+      const picks = R.checkPicks(r, b.picks);
+      if (!picks) return err("bad picks");
+      if (picks.some((p) => p.length)) r.picks = picks; else b.decision = "rejected"; // none of anything
+    }
     r.decision = b.decision; r.comment = String(b.comment ?? "").slice(0, 20_000).trim() || undefined;
     r.status = "answered"; r.respondedAt = Date.now();
     R.save(r);
@@ -1377,6 +1387,7 @@ const oneLine = (t: string) => String(t ?? "").replace(/[\x00-\x1f\x7f-\x9f]+/g,
 Bun.serve({
   port: PORTS.local,
   idleTimeout: 255,
+  maxRequestBodySize: 512 * 1024 * 1024, // reviews: a few groups of videos (the CLI checks the same limit first)
   hostname: "127.0.0.1",
   async fetch(req) {
     const url = new URL(req.url);
@@ -1405,6 +1416,11 @@ Bun.serve({
         const fd = await req.formData();
         const files = fd.getAll("file").filter((f): f is File => f instanceof File);
         if (!files.length) return err("no files");
+        let groups, srcs: unknown;
+        try {
+          if (fd.has("groups")) groups = R.parseGroups(fd.get("groups"), files.length);
+          srcs = JSON.parse(String(fd.get("srcs") ?? "[]"));
+        } catch (e: any) { return err(e.message); }
         const sid = String(fd.get("session_id") ?? "");
         await refreshNow();
         let s = sid ? sessions.get(sid) : undefined;
@@ -1413,7 +1429,7 @@ Bun.serve({
         const r = await R.createReview({
           title: String(fd.get("title") ?? files[0].name).slice(0, 200),
           message: String(fd.get("message") ?? "").slice(0, 5000),
-          files,
+          files, groups, srcs: Array.isArray(srcs) ? srcs : [],
           // Only ever a known session's own pane: the answer is pasted there later, so a caller-supplied
           // pane (e.g. a plain shell in your own tmux) is never used.
           session: s ? { id: s.id, name: displayName(s), cwd: s.cwd, socket: s.tmux?.socket, pane: s.tmux?.pane } : null,
@@ -1431,7 +1447,7 @@ Bun.serve({
           body: [r.message, s ? `— ${displayName(s)}` : ""].filter(Boolean).join("\n") || `${r.files.length} file(s) to look at`,
           image: img ? `/media/${r.id}/${img.name}?k=${r.key}&w=800` : undefined,
           url: `/#/review/${r.id}`,
-          actions: [{ action: "review-approve", title: "Approve" }, { action: "open", title: "Comment" }],
+          actions: reviewActions(r),
         });
         return json({ id: r.id });
       }
@@ -1439,10 +1455,11 @@ Bun.serve({
       if ((mm = p.match(/^\/review\/([\w-]+)\/wait$/))) {
         const r = R.getReview(mm[1]);
         if (!r) return err("not found", 404);
-        if (r.status === "answered") { r.delivered = true; R.save(r); return json(reviewSummary(r)); }
+        const reply = (x: R.Review) => json({ ...reviewSummary(x), answer: x.status === "answered" ? R.decisionText(x) : undefined });
+        if (r.status === "answered") { r.delivered = true; R.save(r); return reply(r); }
         const t = Math.min(600, Math.max(1, Number(url.searchParams.get("timeout") ?? 50)));
         const got = await R.waitFor(r.id, t * 1000);
-        return json(reviewSummary(got ?? r));
+        return reply(got ?? r);
       }
       if (p === "/reviews") {
         const sid = url.searchParams.get("session") ?? "";

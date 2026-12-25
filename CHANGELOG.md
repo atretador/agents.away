@@ -5,6 +5,13 @@ version is 0.x, minor releases may change behaviour or configuration.
 
 ## Unreleased
 
+- Reviews: an agent can send groups of options (images, sounds, videos, any file) and you tick one or more in each
+  group, or "None of these": `agents-away review -g "Menu music" a.ogg b.ogg -g "Hit sound" c.wav d.wav`, or `--pick`
+  for a single group. You can tick in the full-screen viewer too, and swiping there stays within the group. Run
+  `agents-away skill install` again so your agents learn about it.
+- Fix: tapping Approve on an old notification approved a review the agent had already withdrawn, or changed an answer
+  already given.
+- Fix: reviews over 128 MB failed with a crash. The limit is now 500 MB, with a clear message above it.
 - Opening the app after the phone slept shows new messages in a fraction of a second. It used to wait 3 seconds to
   notice a dead connection, or up to 8 for its next retry.
 - A saved chat or session list no longer passes for a current one: a label says "Updating…" until the PC has confirmed

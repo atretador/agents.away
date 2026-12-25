@@ -66,6 +66,9 @@ its notifications straight from them, with no push service in between.
   Approve / Request changes / Reject, plus a comment. Images, videos and audio preview inline; any other file
   (a zip, an APK, a binary…) arrives as a downloadable item, and text-like files (markdown, HTML, plain
   text, logs) also get a **View** button that renders them in place. The answer goes back to Claude.
+- **Pick between options:** Claude sends groups of images, sounds or videos and you tick one or more in each, or
+  "None of these".
+- **Full-quality viewer:** images and videos open full screen as the original file, with pinch zoom.
 - **Start, resume and end sessions** from the phone, choosing model, effort and permission mode. ⚙ → Agents
   limits which agents the New session sheet offers (e.g. only Claude Code and Codex).
 - **Search** across all past Claude Code transcripts.
@@ -254,11 +257,16 @@ everything else (a build artifact, a zip, an APK…) is shown as a downloadable 
 agents-away review -t "Login page v2" -m "Is the spacing better?" shot1.png shot2.png
 agents-away review -t "Build 42" -m "Install this one?" app-debug.apk   # downloaded on the phone, not previewed
 # blocks until you answer on the phone (up to 9 min), then prints APPROVED / CHANGES REQUESTED / REJECTED + comment
+agents-away review -t "Menu audio" -g "Music" calm.ogg retro.ogg -g "Hit sound" hit1.wav hit2.wav
+# groups of options: tick one or more per group, or "None of these"; prints PICKED and the picks of each group
+agents-away review --pick logo-a.png logo-b.png   # the same with a single group
 agents-away review --async …          # don't wait; the answer is typed into the session later
 agents-away review --list             # open reviews from this session
 agents-away review --withdraw <id>    # take back a review that's no longer relevant
 agents-away notify "Title" "Body"     # a plain push
 ```
+
+<img src="docs/screenshots/pick.png" width="33%" alt="Pick groups: app icons and start-up sounds with checkboxes, two icons ticked">
 
 ### pi
 

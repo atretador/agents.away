@@ -553,6 +553,7 @@ function reviewCard(r) {
     : r.status === "withdrawn" ? `<span class="chip">${tr("Withdrawn")}</span>`
     : r.status === "dismissed" ? `<span class="chip">${tr("Dismissed")}</span>`
     : r.decision === "approved" ? `<span class="chip ok">${tr("Approved")}</span>`
+    : r.decision === "picked" ? `<span class="chip ok">${tr("Picked")}</span>`
     : r.decision === "rejected" ? `<span class="chip bad">${tr("Rejected")}</span>` : `<span class="chip wait">${tr("Changes")}</span>`;
   return `<a class="card r-card" href="#/review/${encodeURIComponent(r.id)}">
     <div class="thumb" ${img ? `style="background-image:url('${sized(img.url, 360)}')"` : ""}>${img ? "" : icon(r.media.length ? "file" : "image")}</div>
@@ -1987,6 +1988,7 @@ async function renderReview(id) {
   if ($("main.review")?.dataset.rid !== id) buildReview(r);
   $("#rv-sub").textContent = agoPhrase(r.createdAt) + (r.session?.name ? " · " + r.session.name : "");
   drawAnswer(r);
+  if (r.groups) drawPicks(r);
 }
 function buildReview(r) {
   const id = r.id;
@@ -2003,8 +2005,8 @@ function buildReview(r) {
       <h1>${esc(r.title)}</h1>
       ${r.session?.cwd ? `<div class="from"><span class="chip">${esc(r.session.cwd.split("/").pop())}</span></div>` : ""}
       ${r.message ? `<div class="msg">${esc(r.message)}</div>` : ""}
-      ${previews.length ? `<div class="gallery ${previews.length === 1 ? "single" : ""}">${previews.map((m, i) => `<figure>${mediaView(m, i)}<figcaption>${previews.length > 1 ? `<span>${i + 1} / ${previews.length}</span>` : ""}${dlButton(m)}</figcaption></figure>`).join("")}</div>` : ""}
-      ${downloads.length ? `<div class="r-files">${downloads.map(fileRow).join("")}</div>` : ""}
+      ${r.groups ? r.groups.map((g, i) => pickGroup(r, i)).join("") : `${previews.length ? `<div class="gallery ${previews.length === 1 ? "single" : ""}">${previews.map((m, i) => `<figure>${mediaView(m, i)}<figcaption>${previews.length > 1 ? `<span>${i + 1} / ${previews.length}</span>` : ""}${dlButton(m)}</figcaption></figure>`).join("")}</div>` : ""}
+      ${downloads.length ? `<div class="r-files">${downloads.map(fileRow).join("")}</div>` : ""}`}
       <div id="rv-answer"></div>
     </main>`;
   $("#back").onclick = () => (history.length > 1 ? history.back() : (nav("#/")));
@@ -2013,7 +2015,62 @@ function buildReview(r) {
     try { await api(`/api/review/${id}`, undefined, "DELETE"); S.reviews = S.reviews.filter((x) => x.id !== id); toast(tr("Deleted")); nav("#/"); }
     catch (e) { toast(e.message, true); }
   };
-  wireMedia($("main.review"), previews);
+  if (r.groups) wirePicks(r); else wireMedia($("main.review"), previews);
+}
+
+// ── pick groups: tick one or more options per group, or none of them ──
+const pickDrafts = new Map(); // review id -> per group: null (nothing yet) or the ticked files' names ([] = none of these)
+const optionLetter = (i) => (i < 26 ? String.fromCharCode(65 + i) : String(i + 1)); // same as reviews.ts
+const groupMedia = (r, g) => r.media.filter((m) => m.group === g);
+function picksOf(r) {
+  if (r.status !== "pending") return r.picks ?? r.groups.map(() => (r.decision === "rejected" ? [] : null));
+  if (!pickDrafts.has(r.id)) pickDrafts.set(r.id, r.groups.map(() => null));
+  return pickDrafts.get(r.id);
+}
+function pickGroup(r, g) {
+  const list = groupMedia(r, g);
+  return `<section class="pg ${list.every(isImage) && list.length > 1 ? "grid" : ""}" data-g="${g}">
+    <div class="pg-h"><h2>${esc(r.groups[g].name || tr("Options"))}</h2><span class="pg-n"></span></div>
+    <div class="pg-list">${list.map((m, i) => `<div class="pg-o ${isAudio(m) ? "audio" : ""}">
+      ${isImage(m) || isVideo(m) || isAudio(m) ? mediaView(m, i, 800) : fileRow(m)}
+      <div class="pg-c"><label><input type="checkbox" value="${esc(m.name)}"><b>${optionLetter(i)}</b><span class="fn">${esc(m.orig ?? m.name)}</span></label>${isImage(m) || isVideo(m) || isAudio(m) ? `<button class="icon-btn" data-dl="${m.url}" data-name="${esc(m.orig ?? m.name)}" data-size="${m.size ?? ""}" aria-label="${tr("Download")}">${icon("download")}</button>` : ""}</div>
+    </div>`).join("")}</div>
+    <div class="pg-c pg-none"><label><input type="checkbox" value=""><span>${tr("None of these")}</span></label></div>
+  </section>`;
+}
+function wirePicks(r) {
+  const now = () => S.reviews.find((x) => x.id === r.id) ?? r; // it may have been answered since
+  const set = (g, name, on) => {
+    const picks = picksOf(now());
+    picks[g] = name === "" ? (on ? [] : null) : on ? [...(picks[g] ?? []), name] : picks[g].filter((n) => n !== name);
+    if (name !== "" && !picks[g].length) picks[g] = null; // the last tick taken back isn't "none of these"
+    vibrate(6); drawPicks(now());
+  };
+  app.querySelectorAll(".pg").forEach((box) => {
+    const g = +box.dataset.g, list = groupMedia(r, g);
+    box.querySelectorAll(".pg-c input").forEach((x) => (x.onchange = () => set(g, x.value, x.checked)));
+    wireMedia(box, list, (m) => ({
+      label: `${optionLetter(list.indexOf(m))} · ${m.orig ?? m.name}`,
+      on: () => !!picksOf(now())[g]?.includes(m.name), open: () => now().status === "pending", set: (on) => set(g, m.name, on),
+    }));
+  });
+}
+/** Ticks, counts and the Send button from the picks so far (or, once answered, the answer). */
+function drawPicks(r) {
+  const picks = picksOf(r), open = r.status === "pending", left = picks.filter((p) => !p).length;
+  $("main.review").classList.toggle("closed", !open);
+  app.querySelectorAll(".pg").forEach((box) => {
+    const p = picks[+box.dataset.g];
+    box.querySelectorAll(".pg-c input").forEach((x) => {
+      x.checked = !!p && (x.value ? p.includes(x.value) : !p.length); x.disabled = !open;
+      (x.closest(".pg-o") ?? x.closest(".pg-c")).classList.toggle("on", x.checked);
+    });
+    const n = box.querySelector(".pg-n");
+    n.textContent = p?.length ? tr("Picked: {n}", { n: p.length }) : p ? tr("None of these") : open ? tr("Pick one or more") : "";
+    n.classList.toggle("ok", !!p);
+  });
+  const send = $('[data-d="picked"]');
+  if (send && !send.dataset.busy) { send.disabled = left > 0; $("#pg-left").textContent = left ? trn(left, "{n} group left: pick something or “None of these”", "{n} groups left: pick something or “None of these”") : ""; }
 }
 /** One image, video or player. Images and videos open in the full-screen viewer (`i`: place in wireMedia's list);
  *  a video is only a still until then, so several of them don't compete for the connection. */
@@ -2036,12 +2093,13 @@ function fileRow(m) {
   const meta = [ext, m.size ? fmtSize(m.size) : m.type].filter(Boolean).join(" · ");
   return `<div class="r-file"><button class="r-main" data-dl="${m.url}" data-name="${esc(name)}" data-size="${m.size ?? ""}">${icon("file")}<span class="fi"><span class="fn">${esc(name)}</span><span class="fm muted">${esc(meta)}</span></span><span class="dl">${icon("download")}<span class="dl-t">${tr("Download")}</span></span></button>${kind ? `<button class="btn ghost small rv-view" data-view data-kind="${kind}" data-url="${m.url}" data-name="${esc(name)}" data-size="${m.size ?? ""}">${icon("eye")} ${tr("View")}</button>` : ""}</div>`;
 }
-/** Wire the media drawn in `box`; `list` is what the data-v numbers count, and what the viewer swipes through. */
-function wireMedia(box, list) {
+/** Wire the media drawn in `box`; `list` is what the data-v numbers count, and what the viewer swipes through.
+ *  `pick(m)` makes an option's tick for the viewer: {label, on(), open(), set(on)}. */
+function wireMedia(box, list, pick = null) {
   box.querySelectorAll("[data-dl]").forEach((b) => (b.onclick = () => downloadMedia(b.dataset.dl, b.dataset.name || undefined, Number(b.dataset.size) || undefined)));
   box.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => viewReviewFile(b.dataset.url, b.dataset.name, b.dataset.kind, Number(b.dataset.size) || 0)));
   markDownloads();
-  const shown = list.filter((m) => !isAudio(m)).map((m) => ({ url: m.url, video: isVideo(m), name: m.orig ?? m.name, size: m.size }));
+  const shown = list.filter((m) => !isAudio(m)).map((m) => ({ url: m.url, video: isVideo(m), name: m.orig ?? m.name, size: m.size, pick: pick?.(m) }));
   box.querySelectorAll("[data-v]").forEach((e) => (e.onclick = () => lightbox(list[+e.dataset.v].url, shown)));
   box.querySelectorAll(".v-still img").forEach((img) => (img.onerror = () => { // no still (no ffmpeg on the PC): the browser's own first frame
     const v = document.createElement("video");
@@ -2058,17 +2116,21 @@ function drawAnswer(r) {
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
   box.innerHTML = r.status === "pending" ? `
-      <div class="answer">
+      <div class="answer">${r.groups ? `
+        <textarea id="rcomment" placeholder="${tr("Comment (optional)…")}"></textarea>
+        <div class="muted pg-left" id="pg-left"></div>
+        <button class="btn ok block" data-d="picked">${icon("check")} ${tr("Send picks")}</button>
+        <button class="btn danger block" data-d="rejected">${tr("Reject all")}</button>` : `
         <textarea id="rcomment" placeholder="${tr("Comment (optional for approve)…")}"></textarea>
         <button class="btn ok block" data-d="approved">${icon("check")} ${tr("Approve")}</button>
         <div class="row">
           <button class="btn warn" data-d="changes">${tr("Request changes")}</button>
           <button class="btn danger" data-d="rejected">${tr("Reject")}</button>
-        </div>
+        </div>`}
         <button class="btn ghost block" id="dismiss">${tr("Dismiss — no longer needed")}</button>
       </div>` : `
       <div class="verdict">
-        ${r.status === "withdrawn" ? `<span class="chip">${tr("Withdrawn by Claude")}</span>` : r.status === "dismissed" ? `<span class="chip">${tr("Dismissed")}</span>` : r.decision === "approved" ? `<span class="chip ok">${tr("Approved")}</span>` : r.decision === "rejected" ? `<span class="chip bad">${tr("Rejected")}</span>` : `<span class="chip wait">${tr("Changes requested")}</span>`}
+        ${r.status === "withdrawn" ? `<span class="chip">${tr("Withdrawn by Claude")}</span>` : r.status === "dismissed" ? `<span class="chip">${tr("Dismissed")}</span>` : r.decision === "approved" ? `<span class="chip ok">${tr("Approved")}</span>` : r.decision === "picked" ? `<span class="chip ok">${tr("Picked")}</span>` : r.decision === "rejected" ? `<span class="chip bad">${tr("Rejected")}</span>` : `<span class="chip wait">${tr("Changes requested")}</span>`}
         ${r.closedReason && r.status !== "answered" ? `<div class="c muted">${esc(r.closedReason)}</div>` : ""}
         <span class="muted" style="font-size:12px;margin-left:6px">${esc(agoPhrase(r.respondedAt))}</span>
         ${r.comment ? `<div class="c">${esc(r.comment)}</div>` : ""}
@@ -2080,12 +2142,16 @@ function drawAnswer(r) {
   box.querySelectorAll("[data-d]").forEach((b) => (b.onclick = async () => {
     const comment = $("#rcomment").value.trim();
     if (b.dataset.d === "changes" && !comment) { $("#rcomment").focus(); return toast(tr("Say what to change"), true); }
-    box.querySelectorAll("[data-d]").forEach((x) => (x.disabled = true)); vibrate(20);
+    box.querySelectorAll("[data-d]").forEach((x) => { x.disabled = true; x.dataset.busy = "1"; }); vibrate(20);
     try {
-      const j = await api(`/api/review/${id}/respond`, { decision: b.dataset.d, comment });
+      const j = await api(`/api/review/${id}/respond`, { decision: b.dataset.d, comment, picks: b.dataset.d === "picked" ? picksOf(r) : undefined });
+      pickDrafts.delete(id);
       toast(j.via === "cli" ? tr("Sent to Claude") : j.via === "session" ? tr("Typed into the session") : tr("Saved"));
       await loadState();
-    } catch (e) { toast(e.message, true); box.querySelectorAll("[data-d]").forEach((x) => (x.disabled = false)); }
+    } catch (e) {
+      toast(e.message, true); loadState(); // it may have been answered or withdrawn elsewhere
+      box.querySelectorAll("[data-d]").forEach((x) => { x.disabled = false; delete x.dataset.busy; });
+    }
   }));
 }
 
@@ -2217,7 +2283,7 @@ async function viewReviewFile(url, name, kind, size) {
  *  With a list it's a gallery: swipe (when not zoomed), side arrows or ←/→ to move between images. */
 const videoPos = new Map(); // video URL -> where it was left
 /** Full-screen viewer for images and videos, always at full quality. `list`: what a sideways swipe moves through,
- *  as {url, video, name, size} or just an image URL. An image opens as its quick 1600 px copy and turns into
+ *  as {url, video, name, size, pick} (see wireMedia) or just an image URL. An image opens as its quick 1600 px copy and turns into
  *  the original as soon as that has arrived, keeping the zoom. */
 function lightbox(src, list = [src]) {
   list = list.map((x) => (typeof x === "string" ? { url: x } : x));
@@ -2232,6 +2298,7 @@ function lightbox(src, list = [src]) {
     ${many ? `<div class="lb-count"></div><button class="lb-nav prev" aria-label="${tr("Previous")}">${icon("back")}</button><button class="lb-nav next" aria-label="${tr("Next")}">${icon("back")}</button>` : ""}
     <div class="lb-foot">
       <button class="btn lb-note" hidden></button>
+      <button class="btn lb-pick" hidden></button>
       <div class="lb-ctl" hidden><button class="icon-btn lb-play" aria-label="${tr("Play or pause")}"></button><span class="lb-at"></span><input type="range" min="0" max="1" step="any" value="0" aria-label="${tr("Position")}"><span class="lb-len"></span></div>
     </div>`;
   const el = (s) => lb.querySelector(s), note = el(".lb-note"), count = el(".lb-count"), dl = el(".lb-dl"), ctl = el(".lb-ctl"), seek = el(".lb-ctl input");
@@ -2251,6 +2318,14 @@ function lightbox(src, list = [src]) {
     };
     full.onerror = () => { clearTimeout(slow); if (here()) say(tr("Couldn't load original"), () => { say(); original(u); }); };
     full.src = u;
+  };
+  const drawPick = () => {
+    const p = list[i].pick, b = el(".lb-pick"), on = !!p?.on();
+    b.hidden = !p || (!p.open() && !on); b.disabled = !p?.open();
+    if (!p) return;
+    b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
+    b.innerHTML = `<i>${on ? icon("check") : ""}</i><span>${esc(p.label)}</span>`;
+    b.onclick = () => { p.set(!on); drawPick(); };
   };
   const leave = () => { // stop a video and its download, but remember the place
     clearTimeout(tapT);
@@ -2284,7 +2359,7 @@ function lightbox(src, list = [src]) {
     else { m = document.createElement("img"); m.alt = ""; m.src = resizable(u) ? sized(u, 1600) : u; }
     m.classList.add("lb-m");
     if (old) old.replaceWith(m); else lb.prepend(m);
-    ctl.hidden = !it.video; seek.value = 0;
+    ctl.hidden = !it.video; seek.value = 0; drawPick();
     if (it.video) { drawCtl(); m.play().catch(() => {}); } else if (resizable(u)) original(u);
     if (count) count.textContent = `${i + 1} / ${list.length}`;
     if (dir) { const e = m; e.style.transition = "none"; e.style.transform = `translateX(${dir * 40}px)`; e.style.opacity = ".3"; requestAnimationFrame(() => { e.style.transition = e.style.transform = e.style.opacity = ""; }); }
