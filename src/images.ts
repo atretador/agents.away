@@ -1,9 +1,10 @@
 // Resized WebP variants of images, generated on demand and cached on disk.
 import sharp from "sharp";
 import { join, extname } from "node:path";
-import { mkdirSync, statSync, readdirSync, unlinkSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, statSync, readdirSync, unlinkSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { DATA_DIR } from "./config";
+import type { ReadImage } from "./claude";
 
 const CACHE = join(DATA_DIR, "cache");
 mkdirSync(CACHE, { recursive: true });
@@ -71,6 +72,16 @@ export async function videoStill(src: string): Promise<string | null> {
   return made;
 }
 
+/** The file to show for a picture an agent read: `file` itself (full quality) while it's unchanged since then, else the
+ *  transcript's copy. ctime counts too: a file moved or copied into place can keep an old mtime. File times are
+ *  a few ms coarse, hence the margin; the size catches a write between the read and its transcript line. */
+export function asRead(file: string | null, img: ReadImage): string {
+  if (file) try { const st = statSync(file); if (Math.max(st.mtimeMs, st.ctimeMs) + 20 < img.ts && (img.size === undefined || img.size === st.size)) return file; } catch {}
+  const out = join(CACHE, createHash("sha1").update(img.data).digest("hex").slice(0, 24) + "." + img.type.slice("image/".length));
+  if (!existsSync(out)) writeFileSync(out, img.data);
+  return out;
+}
+
 /** Warm the cache in the background (e.g. right after a review arrives). */
 export function prewarm(paths: string[], widths: number[] = [360, 1600]) {
   (async () => {
@@ -113,7 +124,7 @@ export async function serveImage(req: Request, path: string, type: string, wPara
   const headers: Record<string, string> = {
     "content-type": ctype,
     etag,
-    "cache-control": immutable ? "private, max-age=31536000, immutable" : "private, max-age=3600",
+    "cache-control": immutable ? "private, max-age=31536000, immutable" : "private, no-cache",
     "content-security-policy": "sandbox",
   };
   if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });

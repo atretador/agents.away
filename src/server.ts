@@ -11,7 +11,7 @@ import { canBackground, detectBtw, type Btw } from "./tmux";
 import { closeIdleViewers, isViewer, openViewer, viewerPane, VIEW_COLS } from "./octui";
 import { tmux, listPanes, capture, detectPrompt, sendKeys, sendText, chooseOption, newSession, sessionExists, type Prompt } from "./tmux";
 import {
-  listClaudeProcs, matchPane, ttyLastInput, transcriptPath, readTail, readRange, fileSize, parseLines,
+  listClaudeProcs, matchPane, ttyLastInput, transcriptPath, readTail, readRange, readImageAt, fileSize, parseLines,
   sessionTitle, lastAssistantText, recentSessions, knownProjectDirs,
   assignSessionIds, aliasSession, canonicalSession, pruneSessionAliases,
 } from "./claude";
@@ -24,7 +24,7 @@ import { setPushTap, type PushPayload } from "./push";
 import { addSubscription, removeSubscription, pushAll, subscriptionCount, type PushPayload } from "./push";
 import * as R from "./reviews";
 import { getPref, setPref, gitChanges, localImage, search } from "./extras";
-import { serveImage, serveDownload, variant, prewarm, videoStill, prewarmStills } from "./images";
+import { serveImage, asRead, serveDownload, variant, prewarm, videoStill, prewarmStills } from "./images";
 import * as OC from "./opencode";
 import * as Auth from "./auth";
 import { startUpdateChecks, newerRelease, loadState as updateState, REPO } from "./updates";
@@ -1021,6 +1021,15 @@ async function api(req: Request, url: URL, deviceKey: string): Promise<Response>
     const f = localImage(url.searchParams.get("path") ?? "");
     if (!f) return err("not an image file", 404);
     return serveImage(req, f, Bun.file(f).type, url.searchParams.get("w"));
+  }
+  // The picture of one Read result (transcript line at byte `o`, tool call `t`), as it was then: agents often overwrite the same file.
+  if (p === "/api/read-image") {
+    const q = (k: string) => url.searchParams.get(k) ?? "", sid = q("session");
+    const main = transcriptPath(sid, sessions.get(sid)?.cwd), tpath = q("agent") ? agentTranscript(main, q("agent")) : main;
+    const img = tpath && q("o") ? readImageAt(tpath, Number(q("o")), q("t")) : null;
+    if (!img) return err("image not found", 404);
+    const f = asRead(localImage(q("path")), img);
+    return serveImage(req, f, Bun.file(f).type, url.searchParams.get("w"), true);
   }
   if (p === "/api/search") {
     return json({ results: await search(url.searchParams.get("q") ?? "") });

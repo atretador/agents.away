@@ -79,6 +79,9 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
   and ai-title lines are parsed. Every item carries its byte offset `o`, so the client can resume and
   page backwards (`older`). Keep results clipped (`1500` chars) because payload size is what makes
   session switching feel fast.
+- **Pictures an agent read:** a result item with `img` has its picture in the transcript; the phone loads it by result
+  (`/api/read-image?session&agent&o&t&path`), never by path alone, because agents overwrite the same file. `asRead` serves
+  the file itself while it's unchanged since the read (full quality), else the transcript's copy.
 - **Messages from other sessions and subagents** (`peerItem` in claude.ts) become `peer {from, text, agent}` items.
   They arrive as a `queued_command` attachment (mid-turn) or an `isMeta` user line (idle), both with
   `origin {kind: "peer", name, body, senderTaskId?, handbackReportText?}`; the `<cross-session-message>` /

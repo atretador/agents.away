@@ -1309,11 +1309,8 @@ function itemEl(it, st = S.chat) {
     }
     if (it.name === "Read" && /^\/.+\.(png|jpe?g|webp|gif)$/i.test(it.summary)) {
       const wrap = document.createElement("div"); wrap.className = "tool-with-img";
-      const img = document.createElement("img"); img.className = "tool-img"; img.loading = "lazy"; img.alt = "";
-      const full = "/api/file?path=" + encodeURIComponent(it.summary);
-      img.src = sized(full, 800); img.decoding = "async";
-      img.onerror = () => img.remove(); img.onclick = () => lightbox(full);
-      wrap.append(det, img);
+      wrap.dataset.img = it.summary; // the picture comes with the result (applyResult)
+      wrap.append(det);
       st.tools.set(it.id, det);
       return wrap;
     }
@@ -1329,6 +1326,18 @@ function applyResult(it, st) {
   const sti = det.querySelector(".st");
   det.querySelector(".cd")?.remove();
   det.parentElement?.querySelector(":scope > .waits")?.remove(); // a Yield that has finished waiting
+  const wrap = det.parentElement;
+  if (wrap?.dataset.img && !it.error && !wrap.querySelector(".tool-img")) {
+    // By result, not just by path: the agent may since have written another picture to the same file. `path` stays last (mediaName, lightbox).
+    const path = "path=" + encodeURIComponent(wrap.dataset.img);
+    const full = it.img && it.o !== undefined
+      ? `/api/read-image?session=${encodeURIComponent(st.sid ?? st.id)}${st.aid ? "&agent=" + encodeURIComponent(st.aid) : ""}&o=${it.o}&t=${encodeURIComponent(it.id)}&${path}`
+      : "/api/file?" + path;
+    const img = document.createElement("img"); img.className = "tool-img"; img.loading = "lazy"; img.alt = "";
+    img.src = sized(full, 800); img.decoding = "async";
+    img.onerror = () => img.remove(); img.onclick = () => lightbox(full);
+    wrap.append(img);
+  }
   sti.className = "st " + (it.error ? "err" : "ok");
   sti.innerHTML = icon(it.error ? "x" : "check");
   if (it.text && !det.querySelector("pre.res")) {

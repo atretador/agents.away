@@ -153,7 +153,7 @@ export type Item =
   | { k: "text"; text: string; ts?: string }
   | { k: "thinking"; text: string; ts?: string } // a thinking model's reasoning or narration summary, shown collapsed
   | { k: "tool"; id: string; name: string; summary: string; detail: string; ts?: string; until?: number } // until: a timed wait ends (ms)
-  | { k: "result"; id: string; text: string; error: boolean }
+  | { k: "result"; id: string; text: string; error: boolean; img?: true } // img: the result holds a picture (readImageAt)
   | { k: "plan"; text: string; ts?: string } // a plan file Claude Code wrote or edited (shown in full in its terminal)
   | { k: "peer"; from: string; text: string; agent: boolean; ts?: string } // a message from another session, or from a subagent (agent)
   | { k: "compact"; text: string; ts?: string } // the summary Claude Code replaced the earlier conversation with
@@ -320,7 +320,7 @@ function parseOne(o: any, items: Item[], setTitle: (t: string) => void, sidechai
             let t = "";
             if (typeof b.content === "string") t = b.content;
             else if (Array.isArray(b.content)) t = b.content.map((x: any) => (x.type === "text" ? x.text : x.type === "image" ? "[image]" : "")).join("\n");
-            items.push({ k: "result", id: b.tool_use_id, text: clip(t.replace(REMINDER, "").trim(), 1500), error: !!b.is_error });
+            items.push({ k: "result", id: b.tool_use_id, text: clip(t.replace(REMINDER, "").trim(), 1500), error: !!b.is_error, ...(imageBlock(b) ? { img: true as const } : {}) });
             if (!b.is_error) { const p = planFrom(o.toolUseResult); if (p) items.push({ k: "plan", text: p, ts }); }
           }
         }
@@ -337,6 +337,28 @@ function parseOne(o: any, items: Item[], setTitle: (t: string) => void, sidechai
         }
       }
     }
+}
+
+const imageBlock = (b: any) => Array.isArray(b?.content) ? b.content.find((x: any) => x?.type === "image" && x.source?.type === "base64" && x.source.data) : undefined;
+
+/** `size`: of the file Claude read, in bytes (its copy here is often a smaller re-encode). */
+export type ReadImage = { data: Buffer; type: string; ts: number; size?: number };
+/** The picture in tool result `id` on the transcript line at byte `at`: what Claude saw, whatever has happened to the file since. */
+export function readImageAt(path: string, at: number, id: string): ReadImage | null {
+  const size = fileSize(path);
+  if (!Number.isSafeInteger(at) || at < 0 || at >= size) return null;
+  let line = "";
+  for (let len = 1024 * 1024; ; len *= 4) {
+    const text = readRange(path, at, Math.min(size, at + len)), nl = text.indexOf("\n");
+    if (nl >= 0) { line = text.slice(0, nl); break; }
+    if (at + len >= size || len >= 64 * 1024 * 1024) return null;
+  }
+  try {
+    const o = JSON.parse(line), c = o.message?.content;
+    const src = imageBlock(Array.isArray(c) ? c.find((b: any) => b?.type === "tool_result" && b.tool_use_id === id) : null)?.source;
+    if (!src || !/^image\/(png|jpeg|webp|gif)$/.test(src.media_type)) return null;
+    return { data: Buffer.from(src.data, "base64"), type: src.media_type, ts: Date.parse(o.timestamp) || 0, size: o.toolUseResult?.file?.originalSize };
+  } catch { return null; }
 }
 
 /** Read backwards from `before` until we have at least `want` items (or hit the start). */
