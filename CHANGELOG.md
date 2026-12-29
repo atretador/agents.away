@@ -3,7 +3,7 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
-## Unreleased
+## 0.6.1 — 2026-12-29
 
 - Fix: tapping a picture in the chat could open a different one, when the agent had since written a new picture to the
   same file. The chat now shows each picture as it was when the agent read it, also after the file is gone.
