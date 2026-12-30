@@ -3,7 +3,7 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
-## Unreleased
+## 0.6.2 — 2026-12-30
 
 - OpenCode: the model picker in New session could show no models at all ("Search 0 models…", and no recent models)
   when it happened to ask while OpenCode's model list was still empty — just after it starts, or while it reloads —
