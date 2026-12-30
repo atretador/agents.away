@@ -274,17 +274,30 @@ let catalogCache: { at: number; data: any } | null = null;
 export async function catalog() {
   if (catalogCache && Date.now() - catalogCache.at < 5 * 60_000) return catalogCache.data;
   if (!(await ensureServer())) throw new Error("Couldn't start the OpenCode server");
-  const [models, agents, def] = await Promise.all([
-    oc("GET", "/api/model"), oc("GET", "/api/agent"), oc("GET", "/api/model/default").catch(() => null),
-  ]);
-  const data = {
-    models: (models?.data ?? models ?? []).filter((m: any) => m.type === "chat" || !m.type).map((m: any) => ({
-      ref: `${m.providerID}/${m.id}`, name: m.name ?? m.id, provider: m.providerID, variants: (m.variants ?? []).map((v: any) => v.id),
-    })),
-    agents: switchableAgents(agents?.data ?? agents ?? []),
-    defaultModel: def?.data ? `${def.data.providerID}/${def.data.id}` : null,
-  };
-  catalogCache = { at: Date.now(), data };
+  // OpenCode answers with an empty snapshot until its providers have settled (and 503s while
+  // unavailable): retry briefly, and never cache an empty catalog — it would hide every model
+  // (and the recents matched against it) for the whole cache window.
+  let data: any = null, error: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const [models, agents, def] = await Promise.all([
+        oc("GET", "/api/model"), oc("GET", "/api/agent"), oc("GET", "/api/model/default").catch(() => null),
+      ]);
+      data = {
+        models: (models?.data ?? models ?? []).filter((m: any) => m.type === "chat" || !m.type).map((m: any) => ({
+          ref: `${m.providerID}/${m.id}`, name: m.name ?? m.id, provider: m.providerID, variants: (m.variants ?? []).map((v: any) => v.id),
+        })),
+        agents: switchableAgents(agents?.data ?? agents ?? []),
+        defaultModel: def?.data ? `${def.data.providerID}/${def.data.id}` : null,
+      };
+      if (data.models.length) break;
+    } catch (e) {
+      error = e;
+    }
+    if (attempt < 2) await Bun.sleep(1000);
+  }
+  if (data?.models.length) catalogCache = { at: Date.now(), data };
+  if (!data) throw error;
   return data;
 }
 
@@ -351,7 +364,8 @@ async function contextLimits() {
   const r = await oc("GET", "/api/model");
   const map = new Map<string, number>();
   for (const m of r?.data ?? r ?? []) if (m.limit?.context) map.set(`${m.providerID}/${m.id}`, m.limit.context);
-  limitCache = { at: Date.now(), map };
+  // An empty snapshot (providers not settled yet) must not blank every session's context % for the cache window.
+  if (map.size) limitCache = { at: Date.now(), map };
   return map;
 }
 export type OcContext = { pct: number; tokens: number; size: number; model: string | null };

@@ -3,6 +3,13 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## Unreleased
+
+- OpenCode: the model picker in New session could show no models at all ("Search 0 models…", and no recent models)
+  when it happened to ask while OpenCode's model list was still empty — just after it starts, or while it reloads —
+  because that empty list was then remembered for five minutes. It now waits briefly for the list and never remembers
+  an empty one, so the models show up. The same empty list could also blank the context % for a while; fixed too.
+
 ## 0.6.1 — 2026-12-29
 
 - Fix: tapping a picture in the chat could open a different one, when the agent had since written a new picture to the
