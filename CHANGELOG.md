@@ -3,7 +3,7 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
-## Unreleased
+## 0.6.3 — 2027-01-01
 
 - Chats load over slow connections (a VPN from far away, weak mobile data), where the Terminal tab worked but the chat
   stayed on "Updating…" or "Can't reach your PC". A chat used to arrive as one big message, which started from zero when
