@@ -3,6 +3,19 @@
 All notable changes to Agents Away. Versions follow [Semantic Versioning](https://semver.org/); while the
 version is 0.x, minor releases may change behaviour or configuration.
 
+## Unreleased
+
+- Chats load over slow connections (a VPN from far away, weak mobile data), where the Terminal tab worked but the chat
+  stayed on "Updating…" or "Can't reach your PC". A chat used to arrive as one big message, which started from zero when
+  the connection dropped. It now comes in small parts: opening one shows the newest messages first, catching up shows
+  what you missed as it arrives, and what has arrived is kept. On a link with half a second of delay, a chat opens in
+  1 second instead of 5; after missing a few hundred messages it's current in 3 seconds instead of 23.
+- After missing more than 100 messages the chat starts again at the newest ones; "Show earlier" loads the rest.
+- Live updates (chats, terminal screens, the session list) are compressed, and the session list no longer goes to an app
+  in the background, so the app uses much less mobile data.
+- Fix: "Show earlier" could make the chat jump far from what you were reading.
+- Fix: after "Show earlier", a tool call could look unfinished although its result was further down.
+
 ## 0.6.2 — 2026-12-30
 
 - OpenCode: the model picker in New session could show no models at all ("Search 0 models…", and no recent models)

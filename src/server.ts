@@ -11,7 +11,7 @@ import { canBackground, detectBtw, type Btw } from "./tmux";
 import { closeIdleViewers, isViewer, openViewer, viewerPane, VIEW_COLS } from "./octui";
 import { tmux, listPanes, capture, detectPrompt, sendKeys, sendText, chooseOption, newSession, sessionExists, type Prompt } from "./tmux";
 import {
-  listClaudeProcs, matchPane, ttyLastInput, transcriptPath, readTail, readRange, readImageAt, fileSize, parseLines,
+  listClaudeProcs, matchPane, ttyLastInput, transcriptPath, readTail, readRange, readImageAt, fileSize,
   sessionTitle, lastAssistantText, recentSessions, knownProjectDirs,
   assignSessionIds, aliasSession, canonicalSession, pruneSessionAliases,
 } from "./claude";
@@ -19,6 +19,7 @@ import { detectAskForm, answerAsk, sameQuestion, bareAsk, type AskAnswer } from 
 import { askQuestions, pendingAsk, isSessionId, type AskQuestion } from "./claude";
 import { listCodexProcs, codexTitle, recentCodexSessions, codexCatalog, codexContextUsage, noteCodexHook, rolloutMeta, CODEX_EFFORTS, CODEX_SESSIONS_DIR } from "./codex";
 import { listPiProcs, piTitle, recentPiSessions, PI_SESSIONS_DIR, rememberFirst, pendingFirstMessage, piCatalog, PI_THINKING, piContextUsage, piMeta } from "./pi";
+import { INITIAL_ITEMS, newestPart, oldestPart, missedItems, stillQueued } from "./chatparts";
 import { onToolHook, toolForScreen, toolLine } from "./approval";
 import { setPushTap, type PushPayload } from "./push";
 import { addSubscription, removeSubscription, pushAll, subscriptionCount, type PushPayload } from "./push";
@@ -283,7 +284,7 @@ const profileName = () => config.settings.profileName || hostname();
 // ───────── notification listeners (the Android app's own connection, instead of Web Push) ─────────
 setPushTap((p) => {
   let n = 0;
-  for (const ws of clients) if (ws.data.listen) { try { ws.send(JSON.stringify({ type: "notify", ...p })); n++; } catch {} }
+  for (const ws of clients) if (ws.data.listen) { try { tell(ws, { type: "notify", ...p }); n++; } catch {} }
   return n;
 });
 /** What still needs the user, as notifications: sent when a listener (re)connects, so nothing is lost while
@@ -505,7 +506,13 @@ async function deliverReview(r: R.Review) {
 // ───────────────────────── websocket ─────────────────────────
 
 type OcWatch = { sigs: string[]; dirty: boolean; lastPoll: number; queue: string; busy: boolean; termAt?: number; termBusy?: boolean; shell?: boolean };
-type WsData = { deviceKey?: string; watch: { id: string; chat: boolean; term: boolean; offset: number; lastTerm: string; pendingShown?: boolean; oc?: OcWatch } | null; visible: boolean; listen?: boolean };
+type WsData = { deviceKey?: string; watch: { id: string; chat: boolean; term: boolean; offset: number; lastTerm: string; parts?: boolean; more?: boolean; pendingShown?: boolean; oc?: OcWatch } | null; visible: boolean; stale?: boolean; listen?: boolean };
+
+/** Send to a phone, compressed unless it's tiny: chats shrink to a third, repeated screens and lists to almost nothing. */
+function tell(ws: ServerWebSocket<WsData>, msg: unknown) {
+  const s = typeof msg === "string" ? msg : JSON.stringify(msg);
+  return ws.send(s, s.length > 256);
+}
 
 const isOc = (id: string) => sessions.get(id)?.kind === "opencode" || id.startsWith("ses_");
 
@@ -520,14 +527,14 @@ async function ocSync(ws: ServerWebSocket<WsData>, id: string, reset: boolean) {
     const sigs = items.map((i) => JSON.stringify(i));
     const old = w.oc.sigs;
     const prefix = !reset && old.length <= sigs.length && old.every((x, i) => x === sigs[i]);
-    if (reset || !prefix) ws.send(JSON.stringify({ type: "chat", id, reset: true, items, start: 0, end: items.length || 1 }));
-    else if (sigs.length > old.length) ws.send(JSON.stringify({ type: "chat", id, items: items.slice(old.length), end: items.length }));
+    if (reset || !prefix) tell(ws, { type: "chat", id, reset: true, items, start: 0, end: items.length || 1 });
+    else if (sigs.length > old.length) tell(ws, { type: "chat", id, items: items.slice(old.length), end: items.length });
     w.oc.sigs = sigs;
     const q = await OC.inbox(id);
     const qs = JSON.stringify(q);
-    if (qs !== w.oc.queue) { w.oc.queue = qs; ws.send(JSON.stringify({ type: "queue", id, items: q })); }
+    if (qs !== w.oc.queue) { w.oc.queue = qs; tell(ws, { type: "queue", id, items: q }); }
   } catch (e: any) {
-    if (reset) ws.send(JSON.stringify({ type: "chat", id, reset: true, items: [{ k: "note", text: "⚠ " + e.message }], start: 0, end: 1 }));
+    if (reset) tell(ws, { type: "chat", id, reset: true, items: [{ k: "note", text: "⚠ " + e.message }], start: 0, end: 1 });
   } finally {
     w.oc.busy = false; w.oc.dirty = false; w.oc.lastPoll = Date.now();
   }
@@ -548,7 +555,7 @@ async function ocScreenSync(ws: ServerWebSocket<WsData>, id: string) {
   }
   w.oc.termBusy = false;
   const s = JSON.stringify(msg);
-  if (ws.data.watch === w && !w.oc.shell && s !== w.lastTerm) { w.lastTerm = s; ws.send(s); }
+  if (ws.data.watch === w && !w.oc.shell && s !== w.lastTerm) { w.lastTerm = s; tell(ws, s); }
 }
 setInterval(() => closeIdleViewers().catch((e) => console.error("viewers", e)), 15_000);
 
@@ -561,37 +568,54 @@ async function ocTermSync(ws: ServerWebSocket<WsData>, id: string) {
     const t = await OC.terminal(id);
     const snap = t ? await OC.terminalScreen(t.id) : null;
     const msg = JSON.stringify({ type: "term", id, screen: snap?.screen ?? "", oc: snap ? { cols: snap.cols, title: snap.title, status: snap.status } : { none: true } });
-    if (ws.data.watch === w && msg !== w.lastTerm) { w.lastTerm = msg; ws.send(msg); }
+    if (ws.data.watch === w && msg !== w.lastTerm) { w.lastTerm = msg; tell(ws, msg); }
   } catch (e: any) {
     const msg = JSON.stringify({ type: "term", id, screen: "", oc: { none: true, error: e.message } });
-    if (ws.data.watch === w && msg !== w.lastTerm) { w.lastTerm = msg; ws.send(msg); }
+    if (ws.data.watch === w && msg !== w.lastTerm) { w.lastTerm = msg; tell(ws, msg); }
   } finally { w.oc.termBusy = false; w.oc.termAt = Date.now(); }
 }
 const clients = new Set<ServerWebSocket<WsData>>();
 
-function broadcast(msg: unknown) {
+function broadcast(msg: { type: string; [k: string]: unknown }) {
   const s = JSON.stringify(msg);
-  for (const ws of clients) ws.send(s);
+  for (const ws of clients) {
+    if (ws.data.listen) continue; // the Android app's notification connection only wants `notify`
+    if (msg.type === "sessions" && !ws.data.visible) { ws.data.stale = true; continue; } // sent when the phone looks again
+    tell(ws, s);
+  }
 }
 
 function sessionFor(id: string) {
   return sessions.get(id);
 }
 
-const INITIAL_ITEMS = 70;
-
-/** Tail of a transcript as a "reset" message (also used to prefetch neighbouring sessions). */
-function chatSnapshot(id: string, peek = false) {
+/** Tail of a transcript as a "reset" message (also used to prefetch neighbouring sessions). With `parts`, only the
+ *  newest part of it; the phone then asks for the `more` items before that (`older`). */
+function chatSnapshot(id: string, peek = false, parts = false) {
   const path = transcriptPath(id, sessionFor(id)?.cwd);
   if (!path) return { type: "chat", id, reset: true, peek, items: [], start: 0, end: 0 };
   const end = lastNewlineBefore(path, fileSize(path));
   const t = readTail(path, end, INITIAL_ITEMS);
-  return { type: "chat", id, reset: true, peek, items: t.items, start: t.start, end };
+  if (!parts) return { type: "chat", id, reset: true, peek, items: t.items, start: t.start, end };
+  const p = newestPart(t.items, t.start);
+  return { type: "chat", id, reset: true, peek, items: [...stillQueued(t.items.slice(0, p.left)), ...p.items], start: p.start, end, more: p.left };
 }
 
-function startWatch(ws: ServerWebSocket<WsData>, id: string, chat: boolean, term: boolean, from = 0) {
+/** Send what the transcript got after `from`; a phone that takes parts gets one at a time and asks for the `next`.
+ *  False when that's too much to catch up on: start over with a snapshot. */
+function sendNew(ws: ServerWebSocket<WsData>, path: string, from: number, end: number, resume: boolean): boolean {
+  const w = ws.data.watch!;
+  const items = missedItems(path, from, end);
+  if (!items) return false;
+  const p = w.parts ? oldestPart(items, end) : { items, end, more: false };
+  w.offset = p.end; w.more = p.more;
+  if (resume || p.items.length) tell(ws, { type: "chat", id: w.id, resume, items: p.items, end: p.end, more: p.more });
+  return true;
+}
+
+function startWatch(ws: ServerWebSocket<WsData>, id: string, chat: boolean, term: boolean, from = 0, parts = false) {
   const s = sessionFor(id);
-  ws.data.watch = { id, chat, term, offset: 0, lastTerm: "" };
+  ws.data.watch = { id, chat, term, parts, offset: 0, lastTerm: "" };
   if (isOc(id)) {
     ws.data.watch.oc = { sigs: [], dirty: false, lastPoll: 0, queue: "", busy: false };
     if (chat) ocSync(ws, id, true);
@@ -601,21 +625,17 @@ function startWatch(ws: ServerWebSocket<WsData>, id: string, chat: boolean, term
   const pend = s?.kind === "pi" ? pendingFirstMessage(canonicalSession(id), path, s.tmux?.session) : null;
   if (chat && pend !== null) { // pi hasn't written the first message yet: show it, then reset once it has
     ws.data.watch.pendingShown = true;
-    ws.send(JSON.stringify({ type: "chat", id, reset: true, items: [{ k: "user", text: pend, pending: true }], start: 0, end: 0 }));
+    tell(ws, { type: "chat", id, reset: true, items: [{ k: "user", text: pend, pending: true }], start: 0, end: 0 });
   } else if (chat && path) {
     const end = lastNewlineBefore(path, fileSize(path));
-    if (from > 0 && from <= end) {
-      // The phone already has everything up to `from` cached: send only what's new.
-      ws.data.watch.offset = end;
-      const { items } = parseLines(readRange(path, from, end), from);
-      ws.send(JSON.stringify({ type: "chat", id, resume: true, items, end }));
-    } else {
-      const snap = chatSnapshot(id);
+    // When the phone already has everything up to `from` cached, send only what's new.
+    if (!(from > 0 && from <= end && sendNew(ws, path, from, end, true))) {
+      const snap = chatSnapshot(id, false, parts);
       ws.data.watch.offset = snap.end;
-      ws.send(JSON.stringify(snap));
+      tell(ws, snap);
     }
   } else if (chat) {
-    ws.send(JSON.stringify({ type: "chat", id, reset: true, items: [], start: 0 }));
+    tell(ws, { type: "chat", id, reset: true, items: [], start: 0 });
   }
 }
 
@@ -645,25 +665,18 @@ async function tickWatchers() {
     if (w.chat) {
       const path = transcriptPath(w.id, s?.cwd);
       // A message sent while this chat is open (pi writes no file until it has processed it): show it now.
-      if (!w.pendingShown && s?.kind === "pi" && pendingFirstMessage(canonicalSession(w.id), path, s.tmux?.session) !== null) { startWatch(ws, w.id, w.chat, w.term); continue; }
+      if (!w.pendingShown && s?.kind === "pi" && pendingFirstMessage(canonicalSession(w.id), path, s.tmux?.session) !== null) { startWatch(ws, w.id, w.chat, w.term, 0, w.parts); continue; }
       if (w.pendingShown) {
         // The placeholder goes when the transcript has the message: start over from the real chat.
-        if (s?.kind !== "pi" || pendingFirstMessage(canonicalSession(w.id), path, s.tmux?.session) === null) startWatch(ws, w.id, w.chat, w.term);
-      } else if (path) {
+        if (s?.kind !== "pi" || pendingFirstMessage(canonicalSession(w.id), path, s.tmux?.session) === null) startWatch(ws, w.id, w.chat, w.term, 0, w.parts);
+      } else if (path && !w.more) { // (w.more: the phone is still catching up, and asks for the rest itself)
         const size = fileSize(path);
-        if (size < w.offset) { startWatch(ws, w.id, w.chat, w.term); continue; }
+        if (size < w.offset) { startWatch(ws, w.id, w.chat, w.term, 0, w.parts); continue; }
         if (size > w.offset) {
           // Only consume complete lines: Claude Code writes huge (100s of KB) log lines in pieces, and
           // stopping mid-line would make us skip whatever comes after it.
-          const chunk = readRange(path, w.offset, size);
-          const cut = chunk.lastIndexOf("\n");
-          if (cut >= 0) {
-            const text = chunk.slice(0, cut + 1);
-            const end = w.offset + Buffer.byteLength(text);
-            const { items } = parseLines(text, w.offset);
-            w.offset = end;
-            if (items.length) ws.send(JSON.stringify({ type: "chat", id: w.id, items, end }));
-          }
+          const end = lastNewlineBefore(path, size);
+          if (end > w.offset && !sendNew(ws, path, w.offset, end, false)) { startWatch(ws, w.id, w.chat, w.term, 0, w.parts); continue; }
         }
       }
     }
@@ -676,7 +689,7 @@ async function tickWatchers() {
       const screen = await capture(s.tmux.socket, s.tmux.pane, { ansi: true, history: 300 });
       if (screen !== null && screen !== w.lastTerm) {
         w.lastTerm = screen;
-        ws.send(JSON.stringify({ type: "term", id: w.id, screen }));
+        tell(ws, { type: "term", id: w.id, screen });
       }
     }
   }
@@ -1355,7 +1368,9 @@ Bun.serve<WsData>({
     }
   },
   websocket: {
-    open(ws) { clients.add(ws); ws.send(JSON.stringify({ type: "build", build: BUILD })); ws.send(JSON.stringify({ type: "sessions", sessions: publicSessions() })); },
+    // "dedicated": each phone keeps its compression window, so a screen or list much like the last one costs almost nothing.
+    perMessageDeflate: { compress: "dedicated", decompress: "shared" },
+    open(ws) { clients.add(ws); tell(ws, { type: "build", build: BUILD }); tell(ws, { type: "sessions", sessions: publicSessions() }); },
     close(ws) { clients.delete(ws); },
     message(ws, raw) {
       let m: any;
@@ -1363,26 +1378,33 @@ Bun.serve<WsData>({
       if (m.id !== undefined && m.id !== null && m.id !== "" && !SAFE_ID.test(String(m.id))) return;
       if (m.type === "watch") {
         if (!m.id) { ws.data.watch = null; return; }
-        startWatch(ws, String(m.id), !!m.chat, !!m.term, Number(m.from) || 0);
+        startWatch(ws, String(m.id), !!m.chat, !!m.term, Number(m.from) || 0, !!m.parts);
         if (ws.data.watch?.oc) ws.data.watch.oc.shell = !!m.shell;
       } else if (m.type === "peek" && m.id) {
         const id = String(m.id);
-        if (isOc(id)) OC.messages(id, 80).then((items) => ws.send(JSON.stringify({ type: "chat", id, reset: true, peek: true, items, start: 0, end: items.length || 1 }))).catch(() => {});
-        else ws.send(JSON.stringify(chatSnapshot(id, true)));
+        if (isOc(id)) OC.messages(id, 80).then((items) => tell(ws, { type: "chat", id, reset: true, peek: true, items, start: 0, end: items.length || 1 })).catch(() => {});
+        else tell(ws, chatSnapshot(id, true, !!m.parts));
+      } else if (m.type === "next" && m.id) {
+        // The phone has the part that ended at `from`: send the one after it.
+        const w = ws.data.watch, path = w ? transcriptPath(w.id, sessionFor(w.id)?.cwd) : null;
+        if (!w?.chat || !w.more || w.id !== String(m.id) || w.offset !== Number(m.from) || !path) return;
+        if (!sendNew(ws, path, w.offset, lastNewlineBefore(path, fileSize(path)), true)) startWatch(ws, w.id, w.chat, w.term, 0, w.parts);
       } else if (m.type === "visible") {
         ws.data.visible = !!m.visible;
+        if (ws.data.visible && ws.data.stale) { ws.data.stale = false; tell(ws, { type: "sessions", sessions: publicSessions() }); }
       } else if (m.type === "older" && m.id) {
         const s = sessionFor(m.id);
         const path = transcriptPath(m.id, s?.cwd);
         if (!path || !(m.before > 0)) return;
-        const t = readTail(path, Number(m.before), 100);
-        ws.send(JSON.stringify({ type: "older", id: m.id, items: t.items, start: t.start }));
-      } else if (m.type === "ping") ws.send(JSON.stringify({ type: "pong", n: Number(m.n) || undefined })); // `n` comes back, after the reply to a watch sent before it
+        const t = readTail(path, Number(m.before), m.want > 0 ? Math.min(Number(m.want), 100) : 100);
+        const p = m.want > 0 ? newestPart(t.items, t.start) : { ...t, left: 0 }; // (want: a phone that takes parts)
+        tell(ws, { type: "older", id: m.id, before: Number(m.before), items: p.items, start: p.start, more: p.left });
+      } else if (m.type === "ping") tell(ws, { type: "pong", n: Number(m.n) || undefined }); // `n` comes back, after the reply to a watch sent before it
       else if (m.type === "listen") {
         // The Android app's notification connection: from now on it gets every notification on this socket,
         // starting with whatever is still waiting.
         ws.data.listen = true;
-        for (const n of pendingNotifications()) ws.send(JSON.stringify({ type: "notify", replay: true, ...n }));
+        for (const n of pendingNotifications()) tell(ws, { type: "notify", replay: true, ...n });
       }
     },
   },

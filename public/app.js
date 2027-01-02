@@ -260,7 +260,8 @@ function wakeSocket() {
   if (ws?.readyState !== 1 || away > 5000) return redial();
   const sent = Date.now(), sock = ws;
   if (S.view?.kind === "session") watch(S.view.id); else checkFresh();
-  setTimeout(() => { if (ws === sock && lastMsgAt < sent) redial(); }, 1000);
+  // (a far-away PC needs longer than that for any answer)
+  setTimeout(() => { if (ws === sock && lastMsgAt < sent) redial(); }, Math.min(5000, Math.max(1000, fresh.took * 3)));
 }
 const send = (m) => ws?.readyState === 1 && ws.send(JSON.stringify(m));
 
@@ -275,13 +276,14 @@ addEventListener("online", () => { if (isVisible()) redial(); }); // changed net
 // Saved chats and lists show at once, before the server has confirmed them, and look just like "nothing new". Until
 // the server answers (a pong sent after the watch, plus the open chat's own reply) a label says it's still updating.
 const FRESH_SLOW = 300, FRESH_LOST = 8000;
-const fresh = { n: 0, pong: true, chat: null, since: 0, doneUntil: 0, t: 0 };
+// `heard`: when the latest part of the answer arrived (a chat comes in several); `took`: how long the last ping did.
+const fresh = { n: 0, pong: true, chat: null, since: 0, heard: 0, sent: 0, took: 0, doneUntil: 0, t: 0 };
 const syncEl = document.createElement("div");
 syncEl.id = "sync"; syncEl.className = "sync"; syncEl.hidden = true;
 syncEl.setAttribute("role", "status");
 /** Ask the server to confirm what's shown; `chat`: the session whose chat it is also about to send. */
 function checkFresh(chat = null) {
-  fresh.n++; fresh.pong = false; fresh.chat = chat; fresh.since ||= Date.now();
+  fresh.n++; fresh.pong = false; fresh.chat = chat; fresh.sent = Date.now(); fresh.since ||= fresh.sent;
   send({ type: "ping", n: fresh.n });
   drawFresh();
 }
@@ -295,14 +297,14 @@ function confirmFresh() {
 }
 function drawFresh() {
   clearTimeout(fresh.t);
-  const now = Date.now(), kind = S.view?.kind, wait = fresh.since ? now - fresh.since : 0;
+  const now = Date.now(), kind = S.view?.kind, wait = fresh.since ? now - fresh.since : 0, lost = Math.max(fresh.since, fresh.heard) + FRESH_LOST - now;
   let state = "";
   if (kind === "session" || kind === "home") {
-    if (fresh.since) state = wait >= FRESH_LOST ? "lost" : wait >= FRESH_SLOW ? "busy" : "";
+    if (fresh.since) state = lost <= 0 ? "lost" : wait >= FRESH_SLOW ? "busy" : "";
     else if (now < fresh.doneUntil) state = "done";
   }
   if (state === "busy" && kind === "session" && S.mode === "chat" && !S.chat?.end) state = ""; // the chat itself says "Loading…"
-  if (fresh.since && wait < FRESH_LOST) fresh.t = setTimeout(drawFresh, (wait < FRESH_SLOW ? FRESH_SLOW : FRESH_LOST) - wait + 5);
+  if (fresh.since && lost > 0) fresh.t = setTimeout(drawFresh, (wait < FRESH_SLOW ? FRESH_SLOW - wait : lost) + 5);
   else if (state === "done") fresh.t = setTimeout(drawFresh, fresh.doneUntil - now + 5);
   updateConn();
   syncEl.hidden = !state;
@@ -313,7 +315,7 @@ function drawFresh() {
     if (syncEl.dataset.html !== html) {
       syncEl.dataset.html = html; syncEl.innerHTML = html;
       const b = syncEl.querySelector("button");
-      if (b) b.onclick = () => { vibrate(8); wsRetry = 0; fresh.since = Date.now() - FRESH_SLOW; redial(); loadState(); };
+      if (b) b.onclick = () => { vibrate(8); wsRetry = 0; fresh.since = Date.now() - FRESH_SLOW; fresh.heard = 0; redial(); loadState(); };
     }
     const dock = kind === "session" ? $(".dock") : null, home = dock ?? document.body;
     if (syncEl.parentNode !== home) home.appendChild(syncEl);
@@ -343,7 +345,7 @@ function onMsg(m) {
     return;
   }
   if (m.type === "pong") {
-    if (m.n === undefined || m.n === fresh.n) { fresh.pong = true; confirmFresh(); }
+    if (m.n === undefined || m.n === fresh.n) { if (m.n) { fresh.heard = Date.now(); fresh.took = fresh.heard - fresh.sent; } fresh.pong = true; confirmFresh(); }
   } else if (m.type === "sessions") {
     S.sessions = m.sessions;
     if (S.view?.kind === "home") renderHome();
@@ -358,23 +360,31 @@ function onMsg(m) {
       if (S.chatCache.get(m.id)?.end >= m.end) return;
       (window.requestIdleCallback ?? setTimeout)(() => {
         const st = newChatState(m.id);
-        renderChatItems(st, m.items, { reset: true, start: m.start });
-        st.end = m.end;
+        renderChatItems(st, m.items, { reset: true, start: m.start, more: m.more });
+        st.end = m.end; st.part = m.items;
         cacheChat(st);
       });
       return;
     }
     if (!isCurrent || m.peek) return;
+    fresh.heard = Date.now();
+    if (m.more && !m.reset) send({ type: "next", id: m.id, from: m.end }); // before drawing this part, so the next is on its way
     if (m.reset) S.chat.end = 0;
-    renderChatItems(S.chat, m.items, { reset: !!m.reset, start: m.start, current: true });
-    if (m.end) S.chat.end = m.end;
-    if (fresh.chat === m.id) { fresh.chat = null; confirmFresh(); }
-    if (m.reset || m.resume) prefetchNeighbours(m.id);
+    // Asking again (back in the app) crosses an update that was already on its way: don't show its items twice.
+    const items = m.reset ? m.items : m.items.filter((i) => i.o === undefined || i.o >= S.chat.end);
+    renderChatItems(S.chat, items, { reset: !!m.reset, start: m.start, more: m.more, current: true });
+    if (m.end) S.chat.end = S.chat.end && m.items.some((i) => i.o !== undefined) ? Math.max(S.chat.end, m.end) : m.end;
+    if (m.reset) askOlder(S.chat);
+    if (fresh.chat === m.id && (m.reset || !m.more)) { fresh.chat = null; confirmFresh(); } else drawFresh();
+    if ((m.reset || m.resume) && chatComplete(S.chat)) prefetchNeighbours(m.id);
   } else if (m.type === "queue" && S.chat?.id === m.id) {
     S.chat.queue.innerHTML = "";
     for (const t of m.items) { const q = queuedEl(t, S.chat); if (q) S.chat.queue.appendChild(q); }
   } else if (m.type === "older" && S.view?.kind === "session" && m.id === S.view.id) {
-    prependItems(m.items, m.start);
+    if (m.before !== undefined && m.before !== S.chat.start) return; // asked twice (reconnected meanwhile)
+    prependItems(m.items, m.start, m.more);
+    askOlder(S.chat);
+    if (chatComplete(S.chat)) prefetchNeighbours(m.id);
   } else if (m.type === "term" && S.view?.kind === "session" && m.id === S.view.id) {
     if (m.oc) renderOcTerm(m); else renderTerm(m.screen);
   }
@@ -612,7 +622,8 @@ function cur() { return S.sessions.find((s) => s.id === S.view?.id); }
 
 function watch(id) {
   const from = S.mode === "chat" && S.chat?.id === id ? S.chat.end : 0;
-  send({ type: "watch", id, chat: S.mode === "chat", term: S.mode === "term", shell: S.ocShell, from });
+  send({ type: "watch", id, chat: S.mode === "chat", term: S.mode === "term", shell: S.ocShell, from, parts: true });
+  if (from) askOlder(S.chat); // the connection dropped, or you left, before all of it was in
   checkFresh(S.mode === "chat" ? id : null);
 }
 const HOME_VIEW = "home";
@@ -623,7 +634,15 @@ function newChatState(id) {
   const queue = document.createElement("div");
   queue.className = "queue-box";
   node.appendChild(queue);
-  return { id, start: 0, end: 0, tools: new Map(), loadingOlder: false, node, queue, y: null };
+  return { id, start: 0, end: 0, tools: new Map(), loadingOlder: false, node, queue, y: null, want: 0, more: false, part: null };
+}
+// A chat arrives in parts, so a slow connection shows something at once and keeps what it got when it drops. Opening one:
+// the newest part, then `want` items before it, asked for part by part. Catching up: what was missed, oldest first,
+// with `more` to come. `part` collects the items until all are in, for the "While you were away" summary.
+const chatComplete = (st) => !st.want && !st.more;
+function askOlder(st) {
+  st.loadingOlder = st.want > 0;
+  if (st.want) send({ type: "older", id: st.id, before: st.start, want: st.want });
 }
 function cacheChat(st) {
   S.chatCache.delete(st.id);
@@ -632,7 +651,7 @@ function cacheChat(st) {
 }
 function prefetchNeighbours(id) {
   const n = neighbours(id);
-  for (const s of [n.next, n.prev]) if (s && !S.chatCache.has(s.id)) send({ type: "peek", id: s.id });
+  for (const s of [n.next, n.prev]) if (s && !S.chatCache.has(s.id)) send({ type: "peek", id: s.id, parts: true });
 }
 // Remember where you were in a chat only when you leave it (scroll events during redraws are noise).
 function saveChatScroll() {
@@ -1322,7 +1341,7 @@ function itemEl(it, st = S.chat) {
 
 function applyResult(it, st) {
   const det = st.tools.get(it.id);
-  if (!det) return;
+  if (!det) { (st.early ??= new Map()).set(it.id, it); return; } // its tool call is in an earlier part, not here yet
   const sti = det.querySelector(".st");
   det.querySelector(".cd")?.remove();
   det.parentElement?.querySelector(":scope > .waits")?.remove(); // a Yield that has finished waiting
@@ -1392,6 +1411,7 @@ function build(items, st) {
     // A delivered message replaces its queued bubble (covers optimistic bubbles and text-less dequeues).
     if (it.k === "user" && it.text) [...st.queue.children].find((q) => q.dataset.text === it.text.trim())?.remove();
     const el = itemEl(it, st);
+    if (it.k === "tool" && st.early?.has(it.id)) { results.push(st.early.get(it.id)); st.early.delete(it.id); }
     if (!el) continue;
     if (it.ts) el.dataset.ts = it.ts;
     frag.appendChild(el);
@@ -1399,51 +1419,75 @@ function build(items, st) {
   return { frag, results };
 }
 
-function renderChatItems(st, items, { reset = false, start = 0, current = false } = {}) {
+function renderChatItems(st, items, { reset = false, start = 0, current = false, more = 0 } = {}) {
   const chat = st.node;
   const stick = current && (reset || nearBottom());
   if (reset) {
     chat.innerHTML = "";
     st.queue.innerHTML = "";
     chat.appendChild(st.queue);
-    st.tools = new Map();
+    st.tools = new Map(); st.early = null;
     st.start = start;
+    st.want = Number(more) || 0; st.more = false; st.part = null;
     if (start > 0) chat.insertAdjacentHTML("afterbegin", `<button class="btn ghost older">${tr("Show earlier")}</button>`);
   }
+  if (!reset) st.more = !!more;
   chat.querySelector(".loading-msg")?.remove();
   const { frag, results } = build(items, st);
   chat.insertBefore(frag, st.queue);
   for (const r of results) applyResult(r, st);
   const has = chat.querySelector(".msg-user, .msg-text, .msg-peer, .tool, .tool-with-img, .msg-cmd");
   chat.querySelector(".nomsg")?.remove();
-  if (!has) chat.insertAdjacentHTML("afterbegin", `<div class="muted nomsg" style="text-align:center;padding:30px">${tr("No messages yet")}</div>`);
+  if (!has && !st.start) chat.insertAdjacentHTML("afterbegin", `<div class="muted nomsg" style="text-align:center;padding:30px">${tr("No messages yet")}</div>`);
   const older = chat.querySelector(".older");
   if (older) older.onclick = loadOlder;
   if (!current) return;
   if (cur()) renderTyping(cur());
-  const away = insertAwaySummary(items);
-  markSeen(items);
-  if (stick && !away) { scrollChatToEnd(true); if (reset) pinToBottom(); }
+  st.part = [...(st.part ?? []), ...items];
+  partsIn(st);
+  if (stick) { scrollChatToEnd(true); if (reset) pinToBottom(); }
   else if (!reset && items.some((i) => i.k === "text" || i.k === "user" || i.k === "peer")) { st.unread = true; updateNewest(); }
 }
 
+/** Once all parts of the chat are in: sum up what happened since you last looked, and note that you've seen it. */
+function partsIn(st) {
+  if (!chatComplete(st) || !st.part) return;
+  const items = st.part;
+  st.part = null;
+  insertAwaySummary(items);
+  markSeen(items);
+}
+
+/** Put older messages in above what you're reading, without moving it. (Not together with the browser's own scroll
+ *  anchoring, which would move it by the same amount again.) */
+function keepPlace(insert) {
+  const root = document.documentElement, h0 = root.scrollHeight;
+  root.style.overflowAnchor = "none";
+  insert();
+  window.scrollTo(0, scrollY + root.scrollHeight - h0);
+  requestAnimationFrame(() => requestAnimationFrame(() => (root.style.overflowAnchor = "")));
+}
 function loadOlder() {
   const st = S.chat;
   if (st.loadingOlder || !st.start) return;
-  st.loadingOlder = true;
   st.node.querySelector(".older").textContent = tr("Loading…");
-  send({ type: "older", id: st.id, before: st.start });
+  st.want = 100;
+  askOlder(st);
 }
-function prependItems(items, start) {
-  const st = S.chat;
-  st.start = start; st.loadingOlder = false;
-  const h0 = document.documentElement.scrollHeight;
+function prependItems(items, start, more = 0) {
+  const st = S.chat, stick = nearBottom();
+  st.start = start; st.want = start ? more : 0;
   const { frag, results } = build(items.filter((i) => i.k !== "queued" && i.k !== "unqueue"), st);
   const older = st.node.querySelector(".older");
-  older.after(frag);
-  for (const r of results) applyResult(r, st);
-  if (!start) older.remove(); else older.textContent = tr("Show earlier");
-  window.scrollTo(0, scrollY + document.documentElement.scrollHeight - h0);
+  keepPlace(() => {
+    older.after(frag);
+    for (const r of results) applyResult(r, st);
+    if (!start) older.remove(); else older.textContent = st.want ? tr("Loading…") : tr("Show earlier");
+  });
+  if (!st.part) return; // "Show earlier": nothing new
+  st.part = [...items, ...st.part];
+  partsIn(st);
+  if (stick) scrollChatToEnd(true);
 }
 
 function renderTerm(screen) {
@@ -3193,13 +3237,13 @@ async function agentOlder(st) {
   st.loadingOlder = true; older.textContent = tr("Loading…");
   try {
     const j = await api(`/api/session/${st.sid}/agent/${st.aid}?before=${st.start}`);
-    const h0 = document.documentElement.scrollHeight;
     const { frag, results } = build(j.items, st);
-    older.after(frag);
-    for (const r of results) applyResult(r, st);
     st.start = j.start;
-    if (!j.start) older.remove(); else older.textContent = tr("Show earlier");
-    window.scrollTo(0, scrollY + document.documentElement.scrollHeight - h0);
+    keepPlace(() => {
+      older.after(frag);
+      for (const r of results) applyResult(r, st);
+      if (!j.start) older.remove(); else older.textContent = tr("Show earlier");
+    });
   } catch (e) { toast(e.message, true); older.textContent = tr("Show earlier"); }
   st.loadingOlder = false;
 }

@@ -37,6 +37,7 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
 |---|---|
 | `src/server.ts` | HTTP/WebSocket server: three listeners (HTTPS app :7443, local API on 127.0.0.1:7442, onboarding :7440), session registry, watchers, REST endpoints, push decisions |
 | `src/claude.ts` | Claude Code discovery (`~/.claude/sessions/*.json`), pid→tty→tmux pane matching, transcript JSONL parsing into chat items |
+| `src/chatparts.ts` | Cuts chats into the small parts they're sent in, and decides when a phone missed too much to catch up |
 | `src/tmux.ts` | tmux wrapper: list panes, capture, send keys/text (bracketed paste), prompt/menu detection, new sessions |
 | `src/opencode.ts` | OpenCode HTTP API client (sessions, messages, prompt, permissions, question forms, context %, child-session subagents, session terminals, SSE events, model catalog + recent models) |
 | `src/octui.ts` | OpenCode's screen for the Terminal tab: a hidden tmux session per watched OpenCode session, closed when idle |
@@ -86,12 +87,20 @@ User-facing docs: [README.md](README.md). This file is for coding agents changin
   They arrive as a `queued_command` attachment (mid-turn) or an `isMeta` user line (idle), both with
   `origin {kind: "peer", name, body, senderTaskId?, handbackReportText?}`; the `<cross-session-message>` /
   `<agent-message>` wrapper is only parsed when there is no `origin`.
-- **WebSocket protocol** (client → server): `watch {id, chat, term, shell, from}`, `peek`, `older`,
+- **WebSocket protocol** (client → server): `watch {id, chat, term, shell, from, parts}`, `next`, `peek`, `older`,
   `visible`, `ping`, `listen` (Android app: receive notifications). Server → client: `notify` (to listeners), `sessions`, `reviews`, `build` (triggers a client reload when
   the server's build id changes), `chat {reset|items, start, end}`, `older`, `term`, `queue`, `pong {n}`.
+- **Chats travel in parts** (`PART_BYTES`, one round trip each) because phones can be on links with 500 ms of delay and
+  ~20 KB/s: never send a chat as one big message. Opening: a `reset` with the newest part and `more` = how many items
+  are left, which the phone fetches with `older {before, want}` (`askOlder`). Catching up from `from`: oldest first;
+  `more: true` makes the phone ask for the `next {from: end}`, and `tickWatchers` leaves the chat alone meanwhile. More
+  than `MAX_MISSED` items: a `reset` instead. `parts` in `watch`/`peek` says the phone understands this; without it (a
+  page from before an update) everything comes at once. Send with `tell()`, which compresses; `broadcast` skips `listen`
+  sockets, and hidden phones for `sessions`. Changes in `public/` reach phones at once but `src/` only after a restart,
+  so a new page must also work with the server before it.
 - **Is it current?** (`fresh`, `drawFresh` in app.js): cached chats and lists show before the server has confirmed them, so
   every `watch` is followed by `ping {n}`; the `#sync` label shows until that `pong {n}` and the watched chat's own reply
-  are in ("Updating…" after 0.3 s, "Can't reach your PC" after 8 s). `wakeSocket` reconnects at once when the app
+  are in ("Updating…" after 0.3 s, "Can't reach your PC" after 8 s without any part of the answer). `wakeSocket` reconnects at once when the app
   comes back after more than 5 s: a socket that slept can look open and be dead.
 - **Answering prompts:** re-capture the pane and verify the menu is still there before sending keys.
   Choose options by moving the ❯ cursor with arrows, never by typing digits blindly.
